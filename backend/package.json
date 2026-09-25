@@ -1,0 +1,29 @@
+{
+  "name": "sarthi-backend",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch index.js",
+    "start": "tsx index.js",
+    "test": "npm run test:phase5 && npm run test:phase6 && npm run test:perception",
+    "test:smoke": "node tests/smoke.mjs",
+    "test:phase3": "node tests/phase3.mjs",
+    "test:phase4": "node tests/phase4.mjs",
+    "test:phase5": "node tests/phase5.mjs",
+    "test:phase6": "node tests/phase6.mjs",
+    "test:perception": "node tests/perception-set.mjs",
+    "test:images": "node tests/image-eval.mjs",
+    "test:live": "node tests/live-dryrun.mjs",
+    "test:negative": "node tests/negative-credential-probe.mjs",
+    "icons": "node tests/make-icons.mjs"
+  },
+  "dependencies": {
+    "@google/genai": "^1.29.0",
+    "cloudinary": "^2.8.2",
+    "cors": "^2.8.5",
+    "dotenv": "^17.2.0",
+    "express": "^5.1.0",
+    "tsx": "^4.20.0"
+  }
+}

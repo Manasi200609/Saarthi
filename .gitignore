@@ -1,0 +1,21 @@
+# Dependencies
+node_modules/
+
+# Builds
+dist/
+frontend/dist/
+
+# Environment & secrets
+.env
+.env.local
+*.local
+
+# Logs and test capture files
+*.log
+*.out
+
+# TypeScript leftovers (project is JavaScript-only)
+*.tsbuildinfo
+
+# OS
+.DS_Store
