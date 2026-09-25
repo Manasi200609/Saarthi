@@ -59,8 +59,30 @@ function errorMessage(error) {
 }
 
 const app = express();
-app.use(cors());
 app.use(express.json({ limit: "10mb" }));
+
+// CORS allow-list — never a wildcard in production. The deployed frontend
+// origin(s) come from FRONTEND_ORIGIN (comma-separated); localhost/127.0.0.1
+// on any port is always allowed for development. Requests WITHOUT an Origin
+// header (curl, smoke tests, server-to-server) are unaffected — CORS only
+// governs browsers. Unknown origins simply get no allow-origin header, so the
+// browser blocks the read while the API itself still answers.
+const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
+app.use(
+  cors({
+    origin(origin, callback) {
+      if (
+        !origin ||
+        (config.frontendOrigins || []).includes(origin) ||
+        LOCAL_ORIGIN.test(origin)
+      ) {
+        callback(null, true);
+        return;
+      }
+      callback(null, false);
+    },
+  }),
+);
 
 // ---------------------------------------------------------------------------
 // Health
@@ -789,6 +811,13 @@ function randomId(prefix) {
 app.listen(config.port, () => {
   console.log(
     `[sarthi] API on http://localhost:${config.port} · media=${media.name} reasoner=${reasoner.name}`,
+  );
+  console.log(
+    `[sarthi] CORS: ${
+      (config.frontendOrigins || []).length > 0
+        ? config.frontendOrigins.join(", ")
+        : "localhost/dev only — set FRONTEND_ORIGIN to the deployed frontend origin"
+    }`,
   );
   console.log(
     `[sarthi] languages: English · हिन्दी · मराठी`,

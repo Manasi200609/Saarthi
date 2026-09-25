@@ -1,9 +1,27 @@
 /**
- * API client. Relative /api paths go through the Vite proxy in dev.
+ * API client.
+ *
+ * Development (unchanged behavior): VITE_API_BASE_URL is unset, so every path
+ * stays relative ("/api/...") and rides the Vite dev proxy to localhost:8787.
+ *
+ * Production: the deployer sets VITE_API_BASE_URL at build time (e.g.
+ * "https://sarthi-api.onrender.com") and every request becomes
+ * "${API_BASE}/api/...". The base is normalized so a trailing slash or a
+ * mistaken "/api" suffix can never produce a duplicated /api/api path.
+ *
  * Every request is bounded by a timeout so a hung server call surfaces as a
  * normal error instead of stalling the frame loop forever.
  */
 const DEFAULT_TIMEOUT_MS = 15000;
+
+const API_BASE = String(import.meta.env.VITE_API_BASE_URL ?? "")
+  .trim()
+  .replace(/\/+$/, "") // trailing slashes
+  .replace(/\/api$/i, ""); // base that already ends in /api
+
+function url(path) {
+  return `${API_BASE}${path}`;
+}
 
 async function postJson(path, body, timeoutMs) {
   const limit = timeoutMs || DEFAULT_TIMEOUT_MS;
@@ -11,7 +29,7 @@ async function postJson(path, body, timeoutMs) {
   const timer = setTimeout(() => controller.abort(), limit);
   let res;
   try {
-    res = await fetch(path, {
+    res = await fetch(url(path), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -36,7 +54,7 @@ async function postJson(path, body, timeoutMs) {
 
 export const api = {
   health() {
-    return fetch("/api/health").then((r) => r.json());
+    return fetch(url("/api/health")).then((r) => r.json());
   },
 
   startSession(language) {
@@ -60,7 +78,7 @@ export const api = {
   },
 
   endSession(sessionId) {
-    return fetch(`/api/session/${sessionId}`, {
+    return fetch(url(`/api/session/${sessionId}`), {
       method: "DELETE",
     }).then((r) => {
       if (!r.ok) return r.text().then((t) => {

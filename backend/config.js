@@ -24,6 +24,15 @@ function env(name) {
 export function loadConfig() {
   const notices = [];
 
+  // Deployed frontend origin(s) allowed by CORS (comma-separated, no
+  // trailing slash), e.g. "https://sarthi.vercel.app,https://sarthi-git-main.vercel.app".
+  // Empty in local development — the server then allow-lists only
+  // localhost/127.0.0.1 origins, which covers the Vite dev server on any port.
+  const frontendOrigins = env("FRONTEND_ORIGIN")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+
   const rawMedia = env("MEDIA_PROVIDER");
   const mediaProvider =
     rawMedia === "cloudinary"
@@ -105,6 +114,7 @@ export function loadConfig() {
 
   return {
     port,
+    frontendOrigins,
     mediaProvider: resolvedMedia,
     reasonerProvider: resolvedReasoner,
     cloudinary,

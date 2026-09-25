@@ -1,0 +1,39 @@
+# Render Blueprint for the Sarthi API (backend/ only — the frontend deploys
+# to Vercel, see backend/tests/DEPLOYMENT.md).
+#
+# Deploy via Render "New +" → "Blueprint" after pushing this repo, or create
+# the service manually with exactly these settings. Secrets are NEVER stored
+# here: `sync: false` prompts for their values in the Render dashboard.
+#
+# rootDir: backend keeps the monorepo root (frontend, tests, docs) out of the
+# service context; ../shared/ is still part of the cloned repo, so the
+# relative import of shared/languages.js keeps working unchanged.
+services:
+  - type: web
+    name: sarthi-api
+    runtime: node
+    plan: free
+    rootDir: backend
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      # Render injects PORT automatically — do not set it.
+      - key: MEDIA_PROVIDER
+        value: groq-vision
+      - key: REASONER_PROVIDER
+        value: groq
+      # Secret — value is entered in the Render dashboard, never in this file.
+      - key: GROQ_API_KEY
+        sync: false
+      # Deployed Vercel origin(s), comma-separated, no trailing slash.
+      # Set after the first Vercel deploy gives you the real URL.
+      - key: FRONTEND_ORIGIN
+        sync: false
+      # Optional overrides (uncomment in the dashboard if needed):
+      # GROQ_TEXT_MODEL, GROQ_VISION_MODEL,
+      # CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET

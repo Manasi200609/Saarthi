@@ -857,5 +857,121 @@ function obs(objects, confidence) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// H. CORS allow-list (deployment readiness)
+// Boots the real Express app twice against FRONTEND_ORIGIN configurations and
+// asserts: allow-listed origin gets the header, unknown origin gets none,
+// localhost is always allowed for dev, and requests without an Origin header
+// (curl / tests) are unaffected.
+// ---------------------------------------------------------------------------
+{
+  const { spawn } = await import("node:child_process");
+  const { fileURLToPath } = await import("node:url");
+  const indexUrl = fileURLToPath(new URL("../index.js", import.meta.url));
+  const PORT_CORS = 8971;
+
+  function bootServer(extraEnv) {
+    return new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, [indexUrl], {
+        env: {
+          PATH: process.env.PATH,
+          PORT: String(PORT_CORS),
+          MEDIA_PROVIDER: "mock",
+          REASONER_PROVIDER: "mock",
+          ...extraEnv,
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let out = "";
+      const onData = (d) => {
+        out += d;
+        if (out.includes(`:${PORT_CORS}`)) {
+          cleanup();
+          resolve(child);
+        }
+      };
+      child.stdout.on("data", onData);
+      child.stderr.on("data", onData);
+      const timer = setTimeout(() => {
+        cleanup();
+        reject(new Error(`server did not boot: ${out.slice(0, 300)}`));
+      }, 15000);
+      function cleanup() {
+        clearTimeout(timer);
+        child.stdout.off("data", onData);
+        child.stderr.off("data", onData);
+      }
+      child.on("exit", (code) => {
+        cleanup();
+        reject(new Error(`server exited early (${code}): ${out.slice(0, 300)}`));
+      });
+    });
+  }
+
+  async function healthWithOrigin(origin) {
+    const headers = {};
+    if (origin !== null) headers.Origin = origin;
+    const res = await fetch(`http://127.0.0.1:${PORT_CORS}/api/health`, { headers });
+    await res.json(); // ensure the endpoint itself still answers
+    return res.headers.get("access-control-allow-origin");
+  }
+
+  try {
+    // H1. Production-style: FRONTEND_ORIGIN set — allow-list enforced.
+    let child = await bootServer({ FRONTEND_ORIGIN: "https://sarthi.example.vercel.app" });
+    try {
+      const [allowed, unknown, local, noOrigin] = await Promise.all([
+        healthWithOrigin("https://sarthi.example.vercel.app"),
+        healthWithOrigin("https://evil.example.com"),
+        healthWithOrigin("http://localhost:5173"),
+        healthWithOrigin(null),
+      ]);
+      report(
+        "cors: allow-list origin gets header; unknown origin gets none; localhost always allowed; no-Origin unaffected",
+        allowed === "https://sarthi.example.vercel.app" &&
+          unknown === null &&
+          local === "http://localhost:5173" &&
+          noOrigin === null,
+        `allowed=${allowed} unknown=${unknown} local=${local}`,
+      );
+
+      // H2. Preflight: OPTIONS with allow-listed origin + POST content type.
+      const pre = await fetch(`http://127.0.0.1:${PORT_CORS}/api/session`, {
+        method: "OPTIONS",
+        headers: {
+          Origin: "https://sarthi.example.vercel.app",
+          "Access-Control-Request-Method": "POST",
+          "Access-Control-Request-Headers": "content-type",
+        },
+      });
+      report(
+        "cors: preflight allows configured origin with POST + content-type",
+        pre.status === 204 &&
+          pre.headers.get("access-control-allow-origin") === "https://sarthi.example.vercel.app" &&
+          (pre.headers.get("access-control-allow-methods") || "").includes("POST"),
+        `status=${pre.status}`,
+      );
+    } finally {
+      child.kill();
+    }
+
+    // H3. Dev-style: FRONTEND_ORIGIN unset — localhost still allowed.
+    child = await bootServer({});
+    try {
+      const local = await healthWithOrigin("http://localhost:5173");
+      const unknown = await healthWithOrigin("https://random.example.com");
+      report(
+        "cors: dev default (no FRONTEND_ORIGIN) allows localhost, blocks others",
+        local === "http://localhost:5173" && unknown === null,
+        `local=${local} unknown=${unknown}`,
+      );
+    } finally {
+      child.kill();
+    }
+  } catch (e) {
+    report("cors: server-boot based checks", false, String(e && e.message ? e.message : e));
+  }
+}
+
 console.log(`\nphase6: ${pass} passed, ${fail} failed  (unit + mock-only — live checks: backend/tests/live-dryrun.mjs)`);
 process.exit(fail === 0 ? 0 : 1);
