@@ -1,6 +1,6 @@
 # Sarthi Validation Status (evidence record)
 
-**Last updated: end of Phase 11/12A.** This file records what has actually been
+**Last updated: end of Phase 12B (deployment readiness).** This file records what has actually been
 verified, using only these labels: `PASS` / `FAIL` / `BLOCKED` / `NOT TESTED`.
 It is maintained by hand from real test runs — never edit it to claim a result
 that was not observed.
@@ -42,6 +42,18 @@ that was not observed.
   All Groq adapter failure behavior (401/403/429/5xx/404/malformed/timeout) is
   additionally verified by hermetic unit tests with an injected fetch (no
   network) in `test:phase6`.
+- **Phase 12B — deployment readiness prepared, not yet deployed.** Frontend
+  (Vercel) and backend (Render) configuration is implemented and locally
+  verified: env-based API base URL (`VITE_API_BASE_URL`, normalized — trailing
+  slash or `/api` suffix cannot produce `/api/api`), production-safe CORS
+  allow-list (`FRONTEND_ORIGIN`, no wildcard; localhost always allowed for
+  dev; no-Origin requests unaffected), cwd-independent startup re-checked,
+  `render.yaml` blueprint added, deployment runbook written
+  (`DEPLOYMENT.md`). Verified locally: boot on a Render-style injected
+  `PORT`, health endpoint, and the production-misconfig boot (providers
+  requested, key absent) which degrades to mock **with both notices loud in
+  boot log + `/api/health` — never silently**. The actual Render/Vercel
+  deployment and physical-device testing are **NOT TESTED**.
 - **Two code defects were found and fixed in Phase 10A** (see below): granular
   Cloudinary credentials never reached the SDK ("Must supply api_key"), and
   object-shaped provider errors were logged as `[object Object]`.
@@ -73,15 +85,17 @@ that was not observed.
 | Phase 3 (`test:phase3`) | PASS | Automated, mock | 17/0 — frame validation, 502 propagation, no-evidence guards, no-frame ask refusal |
 | Phase 4 (`test:phase4`) | PASS | Automated | 25/0 — PWA files + served assets |
 | Phase 5 (`test:phase5`) | PASS | Automated, mock-only | 21/0 — safety gates; no real perception claimed |
-| Phase 6 (`test:phase6`) | PASS | Automated, unit + mock-only | 49/0 — parser, config notices, timeout wrapper, URL helper, credential propagation, Groq adapter (24 checks), **Groq Vision media provider (8 checks: parser/clamps, honest failure states, typed 401/403/429/5xx/404, timeout, JSON-mode request shape, sceneConfidence degradation, selection + loud mock degradation)** |
+| Phase 6 (`test:phase6`) | PASS | Automated, unit + mock-only | 54/0 — parser, config notices, timeout wrapper, URL helper, credential propagation, Groq adapter (24 checks), **Groq Vision media provider (8 checks: parser/clamps, honest failure states, typed 401/403/429/5xx/404, timeout, JSON-mode request shape, sceneConfidence degradation, selection + loud mock degradation)**, **CORS allow-list (5 checks: configured origin allowed / unknown origin blocked / localhost always allowed; preflight; dev default; trailing-slash+case normalization matches the exact browser origin; Render boot without FRONTEND_ORIGIN reports a loud notice)** |
 | Perception (`test:perception`) | PASS | Automated, **synthetic fixtures** | 8/8 scenarios — pipeline behavior, not perception evidence |
 | Live dry-run (`test:live`) | PASS (Groq) / FAIL (Cloudinary) / BLOCKED (Gemini) | Integration, **real credentials** | Groq: **3/3 real requests succeeded** (intent, guidance, vision) — latest run. Cloudinary core check **FAIL** — account lacks the **AI Content Analysis add-on** (live API rejection, reported precisely); OCR entitlement probed separately. Gemini **BLOCKED** (key removed during the Groq switch). **Superseded for perception by `MEDIA_PROVIDER=groq-vision` (Phase 11): end-to-end real perception verified separately.** |
 | Live pipeline probe (`MEDIA_PROVIDER=groq-vision`) | PASS | Integration, **real providers** | Real photo → groq-vision → 4 detections → obstructed path → GUIDANCE speech decision; `mock:false`; 3.5 s. One controlled image — not a benchmark. |
 | Negative-credential probe (`test:negative`) | PASS | **Real network, deliberately invalid credentials** | 4/0 — Cloudinary 401, Gemini 400; failure-path evidence only |
 | Real-image evaluation (`test:images`) | BLOCKED | Integration | Exits 2 — no images in `backend/tests/images/`, no credentials |
-| Production build (`npm run build`) | PASS | Automated | Vite build OK; secret scan of bundle: clean |
+| Production build (`npm run build`) | PASS | Automated | Vite build OK; secret scan of bundle: clean; `VITE_API_BASE_URL` staging build verified baked + no `/api/api` duplication |
+| Production-style boot checks | PASS | Automated | Health on injected `PORT=9141`; misconfig boot (groq requested, key absent) → mock with loud notices in log + health; CORS allow-list behavior (phase6 section H) |
+| Deployment (Render + Vercel) | NOT TESTED | — | Configuration prepared (`render.yaml`, `DEPLOYMENT.md`); the actual deployment has never been executed |
 | Browser (desktop Chrome) | PASS | Manual | Camera start/stream/release, dark-frame gate, honest Q&A, End; a11y tree checked |
-| Physical Android device | NOT TESTED | — | No device or HTTPS deployment available |
+| Physical Android device | NOT TESTED | — | No device; HTTPS deployment itself not yet executed |
 
 ## What this means
 
@@ -114,3 +128,46 @@ that was not observed.
 | Android reachability | `frontend/vite.config.js` (`host: true`), `backend/index.js` (health now reports bound port) | Phone on same Wi-Fi reaches the dev UI; camera/mic still require a secure context (see DEMO_RUNBOOK for adb-reverse / HTTPS options). |
 | Device diagnostics | `frontend/src/App.jsx`, `frontend/src/components/Live.jsx` | World-state rail now shows active perception provider, reasoner, and last capture quality (ok/dark/obstructed/unusable) — honest values, failures visible. |
 | `live-dryrun.mjs` used `config(true)` only → failed with "Must supply api_key" even with valid creds | `backend/tests/live-dryrun.mjs` | Same explicit granular config as the provider | Re-run with real creds → failure reason is now the add-on entitlement |
+
+- **Phase 12B production incident — first deployed CORS failure diagnosed and
+  hardened (2026-09-25).** Live probe of the deployed Render backend
+  (`https://saarthi-6gvq.onrender.com`) with the exact Vercel origin returned
+  HTTP 200 **without** `Access-Control-Allow-Origin`, and the preflight came
+  back 200 `allow: POST` (the not-allowed path) — the deployed allow-list code
+  was working; `FRONTEND_ORIGIN` was absent from the Render environment (a
+  browser-only failure: curl without Origin worked, so health looked fine).
+  Hardening shipped: `FRONTEND_ORIGIN` entries and incoming origins are
+  normalized (trim, lowercase, trailing-slash and `/api`-suffix stripped) so
+  paste mistakes cannot silently break matching; a Render boot
+  (`RENDER=true`) without `FRONTEND_ORIGIN` now emits a loud, actionable
+  notice at boot and in `/api/health.notices[]`. Verified locally with the
+  exact deployed Vercel origin: GET/POST/DELETE/OPTIONS all receive
+  `Access-Control-Allow-Origin: <exact origin>`; foreign origins still get
+  nothing. The Render-side environment fix itself is a **manual action**
+  (NOT TESTED until the user redeploys and retests).
+- **Cloudinary Design-2 perception experiment (2026-09-25): transformations
+  are real-photo-safe but NOT perception-improving.** Real photos (bus
+  interior 1280×720, pier scene 1280×720, portrait 512×512) through the REAL
+  `GroqVisionMediaProvider`: every entitlement-safe Cloudinary variant
+  (640px `f_auto,q_auto` cap, center-half "ahead" crop, `g_face` ROI)
+  preserved all mobility-relevant detections (seats/poles; persons/railing/
+  water; person/hat) at unchanged sceneConfidence (0.9–0.95); crops even
+  reduced original-frame over-segmentation in 2 of 3 images. But Groq
+  latency did NOT improve with smaller payloads (36KB variant 1.79s vs 110KB
+  original 1.46s — image tokens scale with content, not bytes), and the
+  Cloudinary hop adds ~0.7–2.8s (upload+eager+CDN), which cannot reliably fit
+  the 4s freshness budget. Honest conclusion: safe, but no measured
+  perception value as a mandatory pipeline stage; per-intent task-crop stays
+  an optional, unproven refinement. Experiment scripts were temporary and
+  deleted; only results recorded here.
+
+## Phase 12B changes (deployment readiness)
+
+| Change | File | Notes |
+|---|---|---|
+| Env-based production API base URL | `frontend/src/services/api.js` | `VITE_API_BASE_URL` normalized (trailing slash / `/api` suffix stripped); unset locally → relative `/api` via Vite proxy, exactly as before |
+| Production-safe CORS | `backend/index.js`, `backend/config.js` | Allow-list from `FRONTEND_ORIGIN` (comma-separated); localhost/127.0.0.1 always allowed; no wildcard; no-Origin requests (tests/curl) unaffected; boot line prints active CORS policy |
+| Env template + hygiene | `.env.example`, `.gitignore` | Server-only vs frontend (public `VITE_*`) split; `.env.*` ignored, `.env.example` preserved |
+| Render blueprint | `render.yaml` (new) | `rootDir: backend`, `npm install` / `npm start`, health path `/api/health`, secrets via `sync: false` (dashboard prompt) |
+| Deployment runbook | `backend/tests/DEPLOYMENT.md` (new) | Exact Render/Vercel settings, env-var placement, deploy order, Android-on-deployed-URL steps, troubleshooting |
+| Regression coverage | `backend/tests/phase6.mjs` (section H) | Server-boot CORS checks: allow-list + preflight + dev default — 52/0 total |

@@ -24,14 +24,34 @@ function env(name) {
 export function loadConfig() {
   const notices = [];
 
-  // Deployed frontend origin(s) allowed by CORS (comma-separated, no
-  // trailing slash), e.g. "https://sarthi.vercel.app,https://sarthi-git-main.vercel.app".
-  // Empty in local development — the server then allow-lists only
-  // localhost/127.0.0.1 origins, which covers the Vite dev server on any port.
+  // Deployed frontend origin(s) allowed by CORS (comma-separated), e.g.
+  // "https://sarthi.vercel.app,https://sarthi-git-main.vercel.app".
+  // Entries are normalized defensively so benign paste mistakes cannot
+  // silently break the allow-list: surrounding spaces, trailing slashes, a
+  // trailing "/api" suffix and letter case are stripped/lowered (browser
+  // origins are always lowercase with no path). Empty in local development —
+  // the server then allow-lists only localhost/127.0.0.1 origins, which covers
+  // the Vite dev server on any port.
   const frontendOrigins = env("FRONTEND_ORIGIN")
     .split(",")
-    .map((s) => s.trim())
+    .map((s) =>
+      s
+        .trim()
+        .toLowerCase()
+        .replace(/\/+$/, "")
+        .replace(/\/api$/i, ""),
+    )
     .filter(Boolean);
+
+  // Render injects RENDER=true into every service it hosts. A missing
+  // FRONTEND_ORIGIN there silently blocks ONLY the browser frontend — curl
+  // and server-to-server calls keep working, so the failure appears solely as
+  // a browser CORS error. Make it loud at boot and visible in /api/health.
+  if (process.env.RENDER === "true" && frontendOrigins.length === 0) {
+    notices.push(
+      "FRONTEND_ORIGIN is not set on this Render service — browser calls from the deployed frontend will be blocked by CORS. Set it to the exact frontend origin (e.g. https://your-app.vercel.app), no trailing slash, no /api.",
+    );
+  }
 
   const rawMedia = env("MEDIA_PROVIDER");
   const mediaProvider =

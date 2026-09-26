@@ -12,6 +12,7 @@
     "test:phase4": "node tests/phase4.mjs",
     "test:phase5": "node tests/phase5.mjs",
     "test:phase6": "node tests/phase6.mjs",
+    "test:phase7-navigation": "node tests/phase7-navigation-domain.mjs",
     "test:perception": "node tests/perception-set.mjs",
     "test:images": "node tests/image-eval.mjs",
     "test:live": "node tests/live-dryrun.mjs",

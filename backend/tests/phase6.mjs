@@ -968,6 +968,40 @@ function obs(objects, confidence) {
     } finally {
       child.kill();
     }
+
+    // H4. Paste-mistake hardening: FRONTEND_ORIGIN saved with uppercase + a
+    // trailing slash must still allow the exact lowercase origin browsers
+    // send (regression for the first production CORS failure).
+    child = await bootServer({
+      FRONTEND_ORIGIN: "https://Saarthi-Frontend-8uj8q7688-Manasi200609s-Projects.vercel.app/",
+    });
+    try {
+      const normalized = await healthWithOrigin(
+        "https://saarthi-frontend-8uj8q7688-manasi200609s-projects.vercel.app",
+      );
+      report(
+        "cors: FRONTEND_ORIGIN trailing slash + case normalized to match exact browser origin",
+        normalized === "https://saarthi-frontend-8uj8q7688-manasi200609s-projects.vercel.app",
+        `acao=${normalized}`,
+      );
+    } finally {
+      child.kill();
+    }
+
+    // H5. Render-style boot (RENDER=true) without FRONTEND_ORIGIN must fail
+    // LOUDLY: actionable notice surfaced in /api/health, never silent.
+    child = await bootServer({ RENDER: "true" });
+    try {
+      const res = await fetch(`http://127.0.0.1:${PORT_CORS}/api/health`);
+      const health = await res.json();
+      report(
+        "cors: Render boot without FRONTEND_ORIGIN reports a loud, actionable notice",
+        (health.notices || []).some((n) => n.includes("FRONTEND_ORIGIN")),
+        `notices=${(health.notices || []).length}`,
+      );
+    } finally {
+      child.kill();
+    }
   } catch (e) {
     report("cors: server-boot based checks", false, String(e && e.message ? e.message : e));
   }

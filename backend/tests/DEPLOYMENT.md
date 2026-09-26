@@ -59,7 +59,7 @@ Notes:
 | Key | Value | Notes |
 |---|---|---|
 | `GROQ_API_KEY` | *secret — your Groq key* | Missing key → boot notice + `notices[]` in `/api/health`; providers degrade to mock **loudly, never silently** |
-| `FRONTEND_ORIGIN` | `https://<vercel-app-url>` after the first Vercel deploy | Comma-separated list allowed; no trailing slash |
+| `FRONTEND_ORIGIN` | `https://<vercel-app-url>` after the first Vercel deploy | Comma-separated list allowed; no trailing slash (trailing slash / `/api` suffix / letter case are normalized defensively, but set it exactly) |
 | `MEDIA_PROVIDER` | `groq-vision` | Real perception via Groq vision; no Cloudinary add-on needed |
 | `REASONER_PROVIDER` | `groq` | |
 | `NODE_ENV` | `production` | |
@@ -131,7 +131,7 @@ secret behind a `VITE_` name. `.env` / `.env.*` are gitignored while
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| Browser console: CORS / "blocked by CORS policy" | `FRONTEND_ORIGIN` missing or wrong on Render | Set it to the exact Vercel origin (scheme + host, no trailing slash, no path), redeploy backend |
+| API answers curl/health checks but the browser shows "blocked by CORS policy / No Access-Control-Allow-Origin", and the app shows a network error on session start | `FRONTEND_ORIGIN` not set (or mismatched) in the **Render environment** — CORS only affects browsers, so curl looks fine | Render dashboard → sarthi-api → Environment → add `FRONTEND_ORIGIN=https://<exact-vercel-origin>` (no trailing slash, no `/api`) → Save (auto-redeploys). A Render boot with the variable missing now also prints a loud notice at boot and in `/api/health.notices[]` |
 | Every API call 404s | Wrong/nonexistent `VITE_API_BASE_URL`, or a double `/api/api` from a bad base | Set the base to the backend root (`https://<render-url>`, no `/api` suffix) and rebuild on Vercel |
 | Calls hang then time out; Render logs show nothing | Backend asleep (free tier spins down) or crashed | First request after idle can take ~30–60 s; if persistent, check Render logs and the `/api/health` endpoint |
 | Health shows `media: mock` + notice about `GROQ_API_KEY` | Key missing/empty in Render env | Add the key, redeploy; **do not demo in this state** — mock never silently pretends to be real perception |

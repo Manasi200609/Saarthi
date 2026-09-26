@@ -71,10 +71,16 @@ const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 app.use(
   cors({
     origin(origin, callback) {
+      // Lowercased + trailing-slash-stripped defensively; allow-list entries
+      // are normalized the same way in config.js, so paste mistakes on either
+      // side cannot silently break matching. Origins without an allow-list
+      // entry get no CORS headers — the browser blocks the read while the API
+      // itself still answers (curl/tests unaffected).
+      const requested = String(origin || "").toLowerCase().replace(/\/+$/, "");
       if (
-        !origin ||
-        (config.frontendOrigins || []).includes(origin) ||
-        LOCAL_ORIGIN.test(origin)
+        !requested ||
+        (config.frontendOrigins || []).includes(requested) ||
+        LOCAL_ORIGIN.test(requested)
       ) {
         callback(null, true);
         return;
