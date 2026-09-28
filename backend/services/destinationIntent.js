@@ -37,7 +37,7 @@ const DESTINATION_PREAMBLE = [
   /^head\s+to\b/i,
   /^start\s+navigating\s+to\b/i,
   /^find\s+me\b/i,
-  /^find\s+(?:a\s+|an\s+|the\s+)?/i,
+  /^find\s+(?:me\s+)?(?:a\s+|an\s+|the\s+)?/i,
   /^locate\b/i,
 ];
 
@@ -87,7 +87,22 @@ function normalizeQuery(raw) {
   let q = String(raw || "").trim();
   q = q.replace(/\s+/g, " ");
   q = q.replace(/^["'‘’“”]+/, "").replace(/["'‘’“”]+$/, "");
+  // Trailing politeness is wrapper language, never the destination
+  // ("take me to hospital please", "... , please"). Strip it, with any
+  // preceding comma, before punctuation normalization.
+  q = q.replace(/[\s,]*\bplease\b[\s.,;:!?]*$/i, "").trim();
   q = q.replace(TRAILING_PUNCTUATION, "").trim();
+  // A leading article or the "nearest" modifier left by a preamble
+  // variant is wrapper language, not the destination
+  // ("the nearest pharmacy" -> "pharmacy").
+  q = q.replace(/^the\s+/i, "").trim();
+  q = q.replace(/^nearest\s+/i, "").trim();
+  // Fully-uppercase input ("TAKE ME TO HOSPITAL") is a casing artifact of
+  // the utterance, not a stylized place name: normalize to lowercase.
+  // Mixed-case names ("Starbucks", "Lakeside Hospital") are preserved.
+  if (/^[A-Z0-9\s&.\-]+$/.test(q) && /[A-Z]/.test(q)) {
+    q = q.toLowerCase();
+  }
   return q;
 }
 
@@ -104,7 +119,7 @@ function extractAfterPreamble(text) {
       return normalizeQuery(candidate);
     }
 
-    if (pattern === /^find\s+(?:a\s+|an\s+|the\s+)?/i) {
+    if (pattern === /^find\s+(?:me\s+)?(?:a\s+|an\s+|the\s+)?/i) {
       candidate = text.slice(m[0].length).trim();
       if (!candidate) return null;
       return normalizeQuery(candidate);
@@ -127,6 +142,10 @@ function extractSubjectDestination(text) {
     if (!m) continue;
     const candidate = m[1] ? m[1].trim() : null;
     if (!candidate) return null;
+    // Subject anchoring captures the rest of the sentence; an infinitive
+    // residue ("to go there", "to go to the place") is a verb phrase,
+    // not a destination. Reject deterministically.
+    if (/^to\s/i.test(candidate)) return null;
     return normalizeQuery(candidate);
   }
   return null;

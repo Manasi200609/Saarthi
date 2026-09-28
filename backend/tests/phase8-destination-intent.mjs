@@ -288,4 +288,5 @@ function assertNull(result, detail = "") {
 // ---------------------------------------------------------------------------
 // SUMMARY
 // ---------------------------------------------------------------------------
-console.log(`\ndestination-intent: ${p
+console.log(`\ndestination-intent: ${pass} passed, ${fail} failed  (mock-only)`);
+process.exit(fail === 0 ? 0 : 1);
