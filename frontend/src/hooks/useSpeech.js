@@ -76,8 +76,15 @@ export function useSpeech(defaultLanguage) {
     setListening(false);
   }, []);
 
+  /** Immediate TTS interruption — used when a CRITICAL hazard must
+   * preempt whatever is currently being spoken. */
+  const cancel = useCallback(() => {
+    ttsRef.current && ttsRef.current.cancel();
+  }, []);
+
   return {
     speak,
+    cancel,
     startListening,
     stopListening,
     listening,

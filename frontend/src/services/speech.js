@@ -22,20 +22,26 @@ export class WebSpeechStt {
     this.supported = getRecognitionCtor() !== null;
     this._recognition = null;
     this._active = false;
+    /* Monotonic generation token: a dying recognition's late onend/onerror
+     * must not clobber the state of a NEWER start() — on Android Chrome a
+     * stop() does not always synchronously end the old engine, and that race
+     * would clear the listening state of the session that just began. */
+    this._generation = 0;
   }
 
   start(language, onResult, onEnd) {
     const Ctor = getRecognitionCtor();
     if (!Ctor) return;
     this.stop();
+    const generation = ++this._generation;
     const recognition = new Ctor();
     recognition.lang = languageConfigFor(language).bcp47;
     recognition.continuous = false;
     recognition.interimResults = true;
     recognition.maxAlternatives = 1;
 
-    let wasActive = false;
     recognition.onresult = (event) => {
+      if (generation !== this._generation) return; // stale session
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const result = event.results[i];
         if (!result) continue;
@@ -44,15 +50,15 @@ export class WebSpeechStt {
       }
     };
     recognition.onerror = () => {
+      if (generation !== this._generation) return; // stale session
       this._active = false;
       onEnd && onEnd();
     };
     recognition.onend = () => {
-      wasActive = this._active;
+      if (generation !== this._generation) return; // stale session
+      if (!this._active) return; // onerror already ended this session
       this._active = false;
-      if (wasActive) {
-        onEnd && onEnd();
-      }
+      onEnd && onEnd();
     };
 
     this._recognition = recognition;
@@ -65,6 +71,7 @@ export class WebSpeechStt {
   }
 
   stop() {
+    this._generation += 1; // invalidate every callback of the old session
     if (this._recognition) {
       this._active = false;
       try {

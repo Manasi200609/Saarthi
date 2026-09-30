@@ -1,198 +1,462 @@
-/** DESTINATION INTENT (P3) — deterministic destination-request extraction.
+/**
+ * DESTINATION INTENT (P3)
+ *
+ * Deterministic destination-request extraction.
+ *
+ * Converts a user utterance into a validated destination-intent object
+ * only when the utterance clearly asks Sarthi to go to a place.
+ *
+ * Examples:
+ *   "take me to the pharmacy"          -> { type, query: "pharmacy" }
+ *   "take me to the nearest pharmacy"  -> { type, query: "pharmacy" }
+ *   "navigate to Pune station"         -> { type, query: "Pune station" }
+ *   "find me a hospital"               -> { type, query: "hospital" }
+ *   "which is the nearest pharmacy to me" -> { type, query: "pharmacy" }
+ *   "can you find me a hotel"          -> { type, query: "hotel" }
+ *
+ * Non-destination examples:
+ *   "where am I?"                      -> null
+ *   "stop navigation"                  -> null
+ *   "tell me about this sign"          -> null
+ *   "take the next left"               -> null
+ *   "go straight"                      -> null
+ *
+ * This module is intentionally deterministic.
+ * It does not use an LLM, network, maps API, or location data.
+ */
 
-Deterministic, not an LLM. Converts a user utterance into a validated
-destination-intent object only when the utterance clearly asks to go TO a
-place.
-
-IMPORTANT: not every sentence containing "to" is navigation.
-  "where am I?"            -> null
-  "stop navigation"        -> null
-  "tell me about this sign"-> null
-  "take the next left"     -> null (maneuver request, not a destination)
-
-This module is intentionally small, deterministic, and easy to reason about.
-Later phases may enrich it, but P3 is only about extracting a clean,
-minimal destination query from obvious destination-request phrasing.
-*/
-
-/** Destination-intent type label. Only this value is a destination intent. */
+/** Destination-intent type label. */
 export const DESTINATION_INTENT_TYPE = "DESTINATION_REQUEST";
 
-/** Phrase prefixes that strongly indicate a destination request. */
-const DESTINATION_PREAMBLE = [
-  /^take\s+me\s+to\b/i,
+/**
+ * Explicit destination-request preambles.
+ *
+ * Order matters: more specific phrases appear before broader ones.
+ */
+const DESTINATION_PREAMBLES = [
+  /^find\s+the\s+nearest\b/i,
+  /^find\s+a\b/i,
+  /^find\s+an\b/i,
   /^take\s+me\s+to\s+the\s+nearest\b/i,
+  /^take\s+me\s+to\b/i,
+
+  /^navigate\s+to\s+the\s+nearest\b/i,
   /^navigate\s+to\b/i,
+
+  /^i\s+want\s+to\s+go\s+to\s+the\s+nearest\b/i,
   /^i\s+want\s+to\s+go\s+to\b/i,
-  /^get\s+me\s+to\b/i,
-  /^bring\s+me\s+to\b/i,
-  /^drive\s+me\s+to\b/i,
-  /^lead\s+me\s+to\b/i,
-  /^guide\s+me\s+to\b/i,
-  /^show\s+me\s+the\s+way\s+to\b/i,
+
+  /^i\s+need\s+to\s+go\s+to\s+the\s+nearest\b/i,
   /^i\s+need\s+to\s+go\s+to\b/i,
+
+  /^i\s+would\s+like\s+to\s+go\s+to\s+the\s+nearest\b/i,
   /^i\s+would\s+like\s+to\s+go\s+to\b/i,
-  /^lets?\s+go\s+to\b/i,
+
+  /^get\s+me\s+to\s+the\s+nearest\b/i,
+  /^get\s+me\s+to\b/i,
+
+  /^bring\s+me\s+to\s+the\s+nearest\b/i,
+  /^bring\s+me\s+to\b/i,
+
+  /^drive\s+me\s+to\s+the\s+nearest\b/i,
+  /^drive\s+me\s+to\b/i,
+
+  /^lead\s+me\s+to\s+the\s+nearest\b/i,
+  /^lead\s+me\s+to\b/i,
+
+  /^guide\s+me\s+to\s+the\s+nearest\b/i,
+  /^guide\s+me\s+to\b/i,
+
+  /^show\s+me\s+the\s+way\s+to\s+the\s+nearest\b/i,
+  /^show\s+me\s+the\s+way\s+to\b/i,
+
+  /^let'?s\s+go\s+to\s+the\s+nearest\b/i,
+  /^let'?s\s+go\s+to\b/i,
+
+  /^go\s+to\s+the\s+nearest\b/i,
   /^go\s+to\b/i,
+
+  /^head\s+to\s+the\s+nearest\b/i,
   /^head\s+to\b/i,
+
+  /^start\s+navigating\s+to\s+the\s+nearest\b/i,
   /^start\s+navigating\s+to\b/i,
+
+  /^find\s+me\s+the\s+nearest\b/i,
+  /^find\s+me\s+a\b/i,
+  /^find\s+me\s+an\b/i,
+  /^find\s+me\s+the\b/i,
   /^find\s+me\b/i,
-  /^find\s+(?:me\s+)?(?:a\s+|an\s+|the\s+)?/i,
+  /^find\b/i,
+
+  /^locate\s+the\s+nearest\b/i,
   /^locate\b/i,
 ];
 
-/** Subject-anchored destination sentences. */
+/**
+ * Subject-anchored destination sentences.
+ *
+ * Examples:
+ *   "I want the pharmacy"
+ *   "I need a hospital"
+ *   "I am looking for a pharmacy"
+ */
 const SUBJECT_DESTINATION = [
-  /^i\s+(?:want|need|am\s+looking\s+for|am\s+trying\s+to\s+find)\s+(?:the\s+)?(.+)$/i,
+  /^i\s+(?:want|need)\s+(?:the\s+|a\s+|an\s+)?(.+)$/i,
+
+  /^i\s+am\s+looking\s+for\s+(?:the\s+|a\s+|an\s+)?(.+)$/i,
+
+  /^i\s+am\s+trying\s+to\s+find\s+(?:the\s+|a\s+|an\s+)?(.+)$/i,
 ];
 
-/** Hard rejection signals for destination classification. */
+/**
+ * Signals that strongly indicate this is NOT a destination request.
+ */
 const NON_DESTINATION_SIGNALS = [
   /\b(?:where|what|who|why|when|how)\b/i,
+
   /\b(?:stop|end|quit|cancel|finish)\b/i,
-  /\b(?:assistance|help me|guide me)\b/i,
-  /\b(?:left|right|straight|ahead|turn|continue|u-turn|uturn)\b/i,
+
+  /\b(?:assistance|help\s+me)\b/i,
+
   /\b(?:camera|see|look|read|sign|text|photo|picture)\b/i,
-  /\b(?:anyone|anybody|people|vehicle|car|bus|truck|motorcycle|bicycle)\b/i,
-  /\b(?:what's|whats|what is|what's ahead|around here|near me)\b/i,
-  /\b(?:speak|languages|language|voice)\b/i,
+
+  /\b(?:anyone|anybody|people|person|vehicle|car|bus|truck|motorcycle|bicycle)\b/i,
+
+  /\b(?:what'?s|what\s+is|around\s+here|near\s+me)\b/i,
+
+  /\b(?:speak|languages?|voice)\b/i,
+
   /\b(?:time|clock|weather|temperature|directions|address)\b/i,
-  /\b(?:hello|hi\b|hey)\b/i,
-  /\b(?:thanks|thank you)\b/i,
-  /\b(?:wait|hold on|pause)\b/i,
+
+  /\b(?:hello|hi|hey)\b/i,
+
+  /\b(?:thanks|thank\s+you)\b/i,
+
+  /\b(?:wait|hold\s+on|pause)\b/i,
 ];
 
-/** Strong non-destination phrases that override destination preambles. */
-const STRONG_NON_DESTINATION_WORDS = [
-  /\b(?:the\s+path|the\s+road|the\s+way|the\s+route|the\s+journey|this\s+place|here)\b/i,
-];
-
-/** Maneuver/direction request signals. */
+/**
+ * These phrases describe movement along an existing route rather than
+ * selecting a destination.
+ */
 const MANEUVER_REQUEST_SIGNALS = [
-  /\b(?:turn\s+(?:left|right|around)|go\s+(?:straight|left|right)|keep\s+(?:left|right)|continue\s+(?:straight|ahead))\b/i,
+  /\b(?:turn\s+(?:left|right|around))\b/i,
+
+  /\b(?:go\s+(?:straight|left|right))\b/i,
+
+  /\b(?:keep\s+(?:left|right))\b/i,
+
+  /\b(?:continue\s+(?:straight|ahead))\b/i,
+
   /\b(?:next\s+(?:left|right|intersection|crossing|crosswalk))\b/i,
+
+  /\b(?:u[-\s]?turn)\b/i,
 ];
 
-/** Generic query patterns we do not accept as a destination. */
+/**
+ * Strong phrases that indicate the user is talking about the current
+ * route/path rather than requesting a destination.
+ */
+const STRONG_NON_DESTINATION_WORDS = [
+  /\b(?:the\s+path|the\s+road|the\s+way|the\s+route|the\s+journey)\b/i,
+
+  /\b(?:this\s+place|here)\b/i,
+];
+
+/**
+ * Queries that are too vague to send to a place-search provider.
+ */
 const NON_DESTINATION_QUERY_PATTERNS = [
-  /^\s*(?:there|here|this|that|it|something|somewhere|anywhere|someplace|some place)\s*$/i,
-  /^\s*(?:some\s+|\w+\s+)?place\s*$/i,
+  /^\s*(?:there|here|this|that|it)\s*$/i,
+
+  /^\s*(?:something|somewhere|anywhere|someplace|some\s+place)\s*$/i,
+
+  /^\s*(?:place)\s*$/i,
+
   /^\s*\w+\s+(?:around|here|there)\s*$/i,
-  /^[^\w]+$/,
+
+  /^[^\w]+$/i,
 ];
 
-const TRAILING_PUNCTUATION = /[.,;:!?\-–—]+$/;
+/**
+ * Politeness wrappers some speakers put in front of the request
+ * ("Can you find me a hotel", "Could you please take me to ...").
+ * Leading-anchored only, so mid-sentence "can you" is never touched.
+ */
+const POLITE_PREFIX =
+  /^(?:can|could|would|will)\s+you\s+(?:please\s+)?/i;
 
-function normalizeQuery(raw) {
-  let q = String(raw || "").trim();
-  q = q.replace(/\s+/g, " ");
-  q = q.replace(/^["'‘’“”]+/, "").replace(/["'‘’“”]+$/, "");
-  // Trailing politeness is wrapper language, never the destination
-  // ("take me to hospital please", "... , please"). Strip it, with any
-  // preceding comma, before punctuation normalization.
-  q = q.replace(/[\s,]*\bplease\b[\s.,;:!?]*$/i, "").trim();
-  q = q.replace(TRAILING_PUNCTUATION, "").trim();
-  // A leading article or the "nearest" modifier left by a preamble
-  // variant is wrapper language, not the destination
-  // ("the nearest pharmacy" -> "pharmacy").
-  q = q.replace(/^the\s+/i, "").trim();
-  q = q.replace(/^nearest\s+/i, "").trim();
-  // Fully-uppercase input ("TAKE ME TO HOSPITAL") is a casing artifact of
-  // the utterance, not a stylized place name: normalize to lowercase.
-  // Mixed-case names ("Starbucks", "Lakeside Hospital") are preserved.
-  if (/^[A-Z0-9\s&.\-]+$/.test(q) && /[A-Z]/.test(q)) {
-    q = q.toLowerCase();
-  }
-  return q;
-}
+/**
+ * Question-form destination requests ("which is the nearest pharmacy to
+ * me", "where is the nearest hospital", "nearest cafe"). Every pattern is
+ * tightly anchored to "nearest" so generic questions ("where am I?",
+ * "what is around here?", "what's ahead?") keep their existing
+ * non-destination classification; these forms are checked BEFORE the
+ * non-destination signal scan (which would otherwise discard "where ...").
+ */
+const QUESTION_DESTINATION_PATTERNS = [
+  /^(?:which|what)(?:'s|\s+is|\s+are|\s+was)\s+the\s+nearest\s+(.+)$/i,
+  /^where\s+(?:is|are)\s+the\s+nearest\s+(.+)$/i,
+  /^nearest\s+(.+)$/i,
+];
 
-function extractAfterPreamble(text) {
-  for (const pattern of DESTINATION_PREAMBLE) {
-    const m = text.match(pattern);
-    if (!m) continue;
+/** Trailing locator phrases that carry WHERE, not WHAT. */
+const TRAILING_LOCATOR =
+  /\s+(?:to\s+me|from\s+here|from\s+my\s+(?:current\s+)?location)\s*$/i;
 
-    let candidate;
+/**
+ * Extract a destination from a question-form request, or null.
+ */
+function extractQuestionDestination(text) {
+  for (const pattern of QUESTION_DESTINATION_PATTERNS) {
+    const match = text.match(pattern);
 
-    if (pattern === /^take\s+me\s+to\s+the\s+nearest\b/i) {
-      candidate = text.slice(m[0].length).trim();
-      if (!candidate) return null;
-      return normalizeQuery(candidate);
-    }
+    if (!match) continue;
 
-    if (pattern === /^find\s+(?:me\s+)?(?:a\s+|an\s+|the\s+)?/i) {
-      candidate = text.slice(m[0].length).trim();
-      if (!candidate) return null;
-      return normalizeQuery(candidate);
-    }
+    /* Trailing punctuation FIRST: spoken questions arrive as "...to me?",
+     * and the locator strip is end-anchored — a trailing "?" would block it
+     * and pollute the query ("pharmacy to me"). */
+    let candidate = match[1]
+      .replace(TRAILING_PUNCTUATION, "")
+      .replace(TRAILING_LOCATOR, "")
+      .trim();
 
-    candidate = text.slice(m[0].length).trim();
     if (!candidate) return null;
 
-    const cleaned = candidate.replace(/^(?:the\s+|a\s+|an\s+)/i, "").trim();
-    if (!cleaned) return null;
-    return normalizeQuery(cleaned);
+    /* Guard the RAW candidate: normalizeQuery strips a leading "the", but
+     * the strong non-destination signals are phrase-based ("the road",
+     * "the path") and must be tested against what was actually said. */
+    if (
+      hasStrongNonDestinationSignal(candidate) ||
+      hasManeuverSignal(candidate)
+    ) {
+      return null;
+    }
+
+    return normalizeQuery(candidate);
   }
 
   return null;
 }
 
-function extractSubjectDestination(text) {
-  for (const pattern of SUBJECT_DESTINATION) {
-    const m = text.match(pattern);
-    if (!m) continue;
-    const candidate = m[1] ? m[1].trim() : null;
+const TRAILING_PUNCTUATION = /[.,;:!?\-–—]+$/;
+
+/**
+ * Normalize only wrapper language.
+ *
+ * We do NOT try to semantically rewrite the destination.
+ * The place-search provider receives the user's actual query.
+ */
+function normalizeQuery(raw) {
+  let query = String(raw ?? "").trim();
+
+  query = query.replace(/\s+/g, " ");
+
+  query = query
+    .replace(/^["'‘’“”]+/, "")
+    .replace(/["'‘’“”]+$/, "")
+    .trim();
+
+  // "please" is conversational wrapper language.
+  query = query
+    .replace(/[\s,]*\bplease\b[\s.,;:!?]*$/i, "")
+    .trim();
+
+  // Remove trailing punctuation after politeness was removed.
+  query = query.replace(TRAILING_PUNCTUATION, "").trim();
+
+  // Articles / "nearest" can remain after certain preambles.
+  query = query.replace(/^the\s+/i, "").trim();
+  query = query.replace(/^nearest\s+/i, "").trim();
+
+  // Fully-uppercase speech recognition output is usually casing noise.
+  // Preserve normal mixed-case place names.
+  if (/^[A-Z0-9\s&.\-]+$/.test(query) && /[A-Z]/.test(query)) {
+    query = query.toLowerCase();
+  }
+
+  return query;
+}
+
+/**
+ * Extract the text following an explicit destination preamble.
+ */
+function extractAfterPreamble(text) {
+  for (const pattern of DESTINATION_PREAMBLES) {
+    const match = text.match(pattern);
+
+    if (!match) continue;
+
+    let candidate = text.slice(match[0].length).trim();
+
     if (!candidate) return null;
-    // Subject anchoring captures the rest of the sentence; an infinitive
-    // residue ("to go there", "to go to the place") is a verb phrase,
-    // not a destination. Reject deterministically.
-    if (/^to\s/i.test(candidate)) return null;
+
+    candidate = candidate
+      .replace(/^(?:the\s+|a\s+|an\s+)/i, "")
+      .trim();
+
+    if (!candidate) return null;
+
     return normalizeQuery(candidate);
   }
+
+  return null;
+}
+
+/**
+ * Extract destination from subject-anchored requests.
+ */
+function extractSubjectDestination(text) {
+  for (const pattern of SUBJECT_DESTINATION) {
+    const match = text.match(pattern);
+
+    if (!match) continue;
+
+    let candidate = match[1]?.trim();
+
+    if (!candidate) return null;
+
+    /**
+     * Reject things like:
+     *
+     * "I want to go there"
+     * "I need to go to the hospital"
+     *
+     * The first is not a concrete destination and the second belongs
+     * to the explicit "go to" preambles.
+     */
+    if (/^to\s+/i.test(candidate)) {
+      return null;
+    }
+
+    return normalizeQuery(candidate);
+  }
+
   return null;
 }
 
 function isValidDestinationQuery(query) {
   if (!query) return false;
+
   if (query.length < 2) return false;
 
   const normalized = query.toLowerCase().replace(/\s+/g, " ");
 
   for (const pattern of NON_DESTINATION_QUERY_PATTERNS) {
-    if (pattern.test(normalized)) return false;
+    if (pattern.test(normalized)) {
+      return false;
+    }
   }
 
   return true;
 }
 
 function hasNonDestinationSignal(text) {
-  for (const pattern of NON_DESTINATION_SIGNALS) {
-    if (pattern.test(text)) return true;
-  }
-  return false;
+  return NON_DESTINATION_SIGNALS.some((pattern) =>
+    pattern.test(text),
+  );
 }
 
 function hasManeuverSignal(text) {
-  for (const pattern of MANEUVER_REQUEST_SIGNALS) {
-    if (pattern.test(text)) return true;
-  }
-  return false;
+  return MANEUVER_REQUEST_SIGNALS.some((pattern) =>
+    pattern.test(text),
+  );
 }
 
+function hasStrongNonDestinationSignal(text) {
+  return STRONG_NON_DESTINATION_WORDS.some((pattern) =>
+    pattern.test(text),
+  );
+}
+
+/**
+ * Parse a user utterance into a destination request.
+ *
+ * Returns:
+ *
+ * {
+ *   type: "DESTINATION_REQUEST",
+ *   query: "pharmacy"
+ * }
+ *
+ * or null when the utterance is not clearly a destination request.
+ */
 export function parseDestinationIntent(text) {
   if (text == null) return null;
+
   const raw = String(text);
-  if (raw.trim().length === 0) return null;
 
-  const normalizedText = raw.replace(/\s+/g, " ").trim();
-
-  if (hasNonDestinationSignal(normalizedText)) return null;
-  if (hasManeuverSignal(normalizedText)) return null;
-
-  if (STRONG_NON_DESTINATION_WORDS.some((pattern) => pattern.test(normalizedText))) {
+  if (raw.trim().length === 0) {
     return null;
   }
 
-  let query = extractAfterPreamble(normalizedText);
+  const normalizedText = raw.replace(/\s+/g, " ").trim();
+
+  /*
+   * Proximity qualifiers ("near me", "nearby", ...) say WHERE to search,
+   * not WHAT the utterance is. Strip them before the non-destination checks
+   * so "find a hospital near me" stays a destination request while
+   * "what is around here" still is not.
+   */
+  const searchScope = normalizedText
+    .replace(
+      /\b(?:near\s+me|nearby|near\s+here|close\s+to\s+me|around\s+here)\b/gi,
+      " ",
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+
+  /*
+   * Strip a leading politeness wrapper ("can you ...") so question forms
+   * and preambles see the request itself: "Can you find me a hotel" must
+   * classify exactly like "find me a hotel".
+   */
+  const request = searchScope
+    .replace(POLITE_PREFIX, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  /*
+   * Question-form destinations ("which is the nearest pharmacy to me") are
+   * classified FIRST and deterministically: every pattern is anchored to
+   * "nearest", so generic questions ("where am I?", "what's ahead?") never
+   * match here and keep their non-destination classification below. This
+   * branch must precede the signal scan, whose generic "where/what" rule
+   * would otherwise discard genuine destination questions.
+   */
+  const questionQuery = extractQuestionDestination(request);
+
+  if (
+    questionQuery &&
+    isValidDestinationQuery(questionQuery) &&
+    !hasManeuverSignal(questionQuery) &&
+    !hasStrongNonDestinationSignal(questionQuery)
+  ) {
+    return {
+      type: DESTINATION_INTENT_TYPE,
+      query: questionQuery,
+    };
+  }
+
+  // Reject obvious non-navigation questions before extracting anything.
+  if (hasNonDestinationSignal(request)) {
+    return null;
+  }
+
+  // Movement instructions are not destination requests.
+  if (hasManeuverSignal(request)) {
+    return null;
+  }
+
+  // Do not interpret "the road", "the route", etc. as destinations.
+  if (hasStrongNonDestinationSignal(request)) {
+    return null;
+  }
+
+  // First try explicit navigation language.
+  let query = extractAfterPreamble(request);
+
   if (query && isValidDestinationQuery(query)) {
     return {
       type: DESTINATION_INTENT_TYPE,
@@ -200,7 +464,9 @@ export function parseDestinationIntent(text) {
     };
   }
 
-  query = extractSubjectDestination(normalizedText);
+  // Then try subject-anchored requests.
+  query = extractSubjectDestination(request);
+
   if (query && isValidDestinationQuery(query)) {
     return {
       type: DESTINATION_INTENT_TYPE,

@@ -122,6 +122,62 @@ function assertNull(result, detail = "") {
 }
 
 // ---------------------------------------------------------------------------
+// 2b. Question forms + politeness wrappers (live Android regression)
+// ---------------------------------------------------------------------------
+// On a real device, "which is the nearest pharmacy to me" and "can you find
+// me a hotel" fell through to the LLM FIND_OBJECT path and were answered
+// with "I can't find that (...) in the current view." These forms must
+// classify deterministically as destinations.
+{
+  assertDestination(
+    parseDestinationIntent("which is the nearest pharmacy to me"),
+    "pharmacy",
+    "which is the nearest X to me",
+  );
+  assertDestination(
+    parseDestinationIntent("Which is the nearest pharmacy to me?"),
+    "pharmacy",
+    "spoken question mark must not pollute the query",
+  );
+  assertDestination(
+    parseDestinationIntent("Which is the nearest hotel?"),
+    "hotel",
+    "which is the nearest X",
+  );
+  assertDestination(
+    parseDestinationIntent("where is the nearest hospital"),
+    "hospital",
+    "where is the nearest X",
+  );
+  assertDestination(
+    parseDestinationIntent("nearest cafe"),
+    "cafe",
+    "bare nearest X",
+  );
+  assertDestination(
+    parseDestinationIntent("can you find me a hotel"),
+    "hotel",
+    "can-you politeness wrapper",
+  );
+  assertDestination(
+    parseDestinationIntent("could you please find me a restaurant"),
+    "restaurant",
+    "could-you-please wrapper",
+  );
+  assertDestination(
+    parseDestinationIntent("Can you take me to the nearest pharmacy"),
+    "pharmacy",
+    "can-you + take me to the nearest",
+  );
+
+  // Anchored to "nearest": generic where/what questions stay non-destinations.
+  assertNull(parseDestinationIntent("where am I?"), "where am I (question branch)");
+  assertNull(parseDestinationIntent("nearest the road"), "nearest + strong non-destination");
+  assertNull(parseDestinationIntent("nearest here"), "nearest + vague locator");
+  assertNull(parseDestinationIntent("nearest somewhere"), "nearest + vague somewhere");
+}
+
+// ---------------------------------------------------------------------------
 // 3. Named places
 // ---------------------------------------------------------------------------
 {

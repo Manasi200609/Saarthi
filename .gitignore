@@ -16,6 +16,11 @@ frontend/dist/
 *.log
 *.out
 
+# Handoff archives: backend.zip carries the REAL backend/.env (secrets) and
+# frontend.zip carries node_modules. These are local transfer artifacts —
+# never tracked, never pushed.
+*.zip
+
 # TypeScript leftovers (project is JavaScript-only)
 *.tsbuildinfo
 

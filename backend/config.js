@@ -81,6 +81,26 @@ export function loadConfig() {
     );
   }
 
+  /*
+   * Cloudinary AI Vision — targeted mobility-hazard interrogation.
+   * OPTIONAL and separate from the media pipeline (which uses the SAME
+   * Cloudinary account/credentials): the media path needs an upload
+   * subscription; AI Vision needs its own add-on. If the add-on is not
+   * subscribed, the provider reports an honest 401/403 at request time and
+   * hazard checks surface as UNAVAILABLE — the perception pipeline itself
+   * is unaffected (Groq Vision continues to work).
+   * Hazards are OFF unless explicitly requested via CLOUDINARY_AI_VISION=on.
+   */
+  const hazardVisionRequested = env("CLOUDINARY_AI_VISION") === "on";
+  const hazardVision =
+    hazardVisionRequested && cloudinaryComplete ? "on" : "off";
+
+  if (hazardVisionRequested && !cloudinaryComplete) {
+    notices.push(
+      "CLOUDINARY_AI_VISION=on requested but Cloudinary credentials are missing or incomplete — hazard checks disabled. Set CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY and CLOUDINARY_API_SECRET.",
+    );
+  }
+
   const gemini = {
     apiKey: env("GEMINI_API_KEY"),
     model: env("GEMINI_MODEL") || "gemini-2.5-flash",
@@ -122,6 +142,47 @@ export function loadConfig() {
       ? reasonerProvider
       : "mock";
 
+  /*
+   * Navigation providers: PLACES and ROUTES are selected independently.
+   * NAV_PLACES_PROVIDER / NAV_ROUTES_PROVIDER accept "ors" or "mock".
+   * Requesting "ors" without a usable ORS_API_KEY degrades to mock LOUDLY
+   * (a notice), never silently.
+   */
+  const requestedNavPlaces = env("NAV_PLACES_PROVIDER");
+  const requestedNavRoutes = env("NAV_ROUTES_PROVIDER");
+  const orsApiKey = env("ORS_API_KEY");
+
+  const navPlacesProvider =
+    requestedNavPlaces === "ors" && orsApiKey
+      ? "ors"
+      : "mock";
+
+  const navRoutesProvider =
+    requestedNavRoutes === "ors" && orsApiKey
+      ? "ors"
+      : "mock";
+
+  if (requestedNavPlaces === "ors" && !orsApiKey) {
+    notices.push(
+      "NAV_PLACES_PROVIDER=ors requested but ORS_API_KEY is missing — places degraded to MOCK mode. Set ORS_API_KEY to enable real place search.",
+    );
+  }
+
+  if (requestedNavRoutes === "ors" && !orsApiKey) {
+    notices.push(
+      "NAV_ROUTES_PROVIDER=ors requested but ORS_API_KEY is missing — routes degraded to MOCK mode. Set ORS_API_KEY to enable real walking routes.",
+    );
+  }
+
+  /*
+   * Sieve scrape API (https://scrape.usesieve.com). OPTIONAL and inert by
+   * default: without SIEVE_API_KEY the feature is simply disabled (no notice
+   * is emitted — unlike the perception stack, an absent scrape key is not a
+   * degradation of Sarthi's core guidance loop). The key is server-only and
+   * must never reach a browser bundle.
+   */
+  const sieveApiKey = env("SIEVE_API_KEY");
+
   if (notices.length > 0) {
     for (const notice of notices) {
       console.error("[config]", notice);
@@ -138,8 +199,30 @@ export function loadConfig() {
     mediaProvider: resolvedMedia,
     reasonerProvider: resolvedReasoner,
     cloudinary,
-    gemini,
+    hazardVision,
+    hazardVisionQuestions: env("CLOUDINARY_AI_VISION_QUESTIONS") || undefined,
+    hazardVisionBaseUrl: env("CLOUDINARY_AI_VISION_BASE_URL") || undefined,
     groq,
+    navPlacesProvider,
+    navRoutesProvider,
+    ors: {
+      apiKey: orsApiKey,
+      // Demo/test-only overrides; undefined in normal production setups.
+      // Places defaults to HeiGIT Pelias, routes to HeiGIT openrouteservice
+      // (api.openrouteservice.org was deprecated/shut off 2026-08).
+      poiBaseUrl: env("ORS_PELIAS_BASE_URL") || env("ORS_POI_BASE_URL") || undefined,
+      directionsBaseUrl: env("ORS_DIRECTIONS_BASE_URL") || undefined,
+    },
+    sieve: {
+      apiKey: sieveApiKey,
+      enabled: Boolean(sieveApiKey),
+      // Override exists ONLY for tests/a fixture server; defaults to the real
+      // Sieve endpoint and is never set in production.
+      baseUrl: env("SIEVE_BASE_URL") || undefined,
+      // Durable run journal so a crash resumes polling a queued/running run
+      // instead of starting a duplicate (duplicate runs spend credits).
+      runsFile: env("SIEVE_RUNS_FILE") || join(here, ".sieve-runs.json"),
+    },
     notices,
   };
 }

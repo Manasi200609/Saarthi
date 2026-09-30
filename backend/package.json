@@ -17,7 +17,21 @@
     "test:images": "node tests/image-eval.mjs",
     "test:live": "node tests/live-dryrun.mjs",
     "test:negative": "node tests/negative-credential-probe.mjs",
-    "icons": "node tests/make-icons.mjs"
+    "icons": "node tests/make-icons.mjs",
+    "test:phase11-route-progress": "node tests/phase11-route-progress.mjs",
+    "test:phase12-navigation-guidance": "node tests/phase12-navigation-guidance.mjs",
+    "test:phase13-crossing-safety": "node tests/phase13-crossing-safety.mjs",
+    "test:phase14-proactive-attention": "node tests/phase14-proactive-attention.mjs",
+    "test:phase15-ors-adapters": "node tests/phase15-ors-adapters.mjs",
+    "test:phase16-real-flow": "node tests/phase16-real-flow-integration.mjs",
+    "test:phase17-route-relevance": "node tests/phase17-route-relevance.mjs",
+    "test:phase18-ors-contract": "node tests/phase18-ors-places-contract.mjs",
+    "test:phase19-ors-parse": "node tests/phase19-ors-places-parse.mjs",
+    "test:phase20-pelias": "node tests/phase20-pelias-places.mjs",
+    "test:live-ors": "node tests/live-ors-smoke.mjs",
+    "test:phase21-hazard-vision": "node tests/phase21-cloudinary-hazard-vision.mjs",
+    "test:phase22-intent-routing": "node tests/phase22-intent-routing.mjs",
+    "test:live-cloudinary-vision": "node tests/live-cloudinary-vision.mjs"
   },
   "dependencies": {
     "@google/genai": "^1.29.0",

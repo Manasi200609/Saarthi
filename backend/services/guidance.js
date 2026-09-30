@@ -527,3 +527,99 @@ function summarizeWorld(world) {
 }
 
 export { isVehicle };
+
+/* ===========================================================================
+ * PROACTIVE ATTENTION (Phase 9 extension).
+ *
+ * Mobility-relevant hazards are announced WITHOUT the user asking. This is
+ * deliberately a pure function plus its own templates — the SafetyPriorityEngine
+ * class above remains untouched and remains the safety authority. Attention
+ * never invents hazards: it only fires on classes actually present in the
+ * fused world state, and never on stale perception.
+ * =========================================================================== */
+
+export const ATTENTION_STALE_MS = 6000;
+export const ATTENTION_COOLDOWN_MS = 20000;
+export const ATTENTION_STAIRCASE_M = 2.5;
+export const ATTENTION_OBSTACLE_M = 2;
+
+export const ATTENTION_TEMPLATES = {
+  staircaseAhead: {
+    en: () => "Stop. Stairs ahead.",
+    hi: () => "रुकें। सीढ़ियाँ आगे हैं।",
+    mr: () => "थांबा. पुढे जिने आहेत.",
+  },
+
+  obstructionAhead: {
+    en: ({ object }) => `Stop. ${capitalize(object)} directly ahead.`,
+    hi: ({ object }) => `रुकें। सीधे आगे ${object} है।`,
+    mr: ({ object }) => `थांबा. सरळ पुढे ${object} आहे.`,
+  },
+};
+
+/**
+ * Decide whether a mobility-relevant hazard deserves a proactive
+ * announcement right now. Returns null when there is nothing to say.
+ *
+ * frameInfo: { stale } — a stale frame never produces an announcement.
+ */
+export function evaluateAttention(world, frameInfo) {
+  if (!world || typeof world !== "object") return null;
+
+  if (frameInfo && frameInfo.stale === true) return null;
+
+  if (Date.now() - (world.lastUpdate || 0) > ATTENTION_STALE_MS) return null;
+
+  /* CRITICAL: a staircase in the immediate walking path. */
+  const staircase = (world.obstacles || []).find(
+    (o) =>
+      o.class === "staircase" &&
+      (o.distanceMeters === null || o.distanceMeters <= ATTENTION_STAIRCASE_M),
+  );
+
+  if (staircase) {
+    return {
+      priority: "CRITICAL",
+      key: "staircaseAhead",
+      message: templateFor("staircaseAhead", world.language),
+      rationale: "Staircase within 2.5 m of the walking path.",
+      confidence: staircase.confidence ?? 0.7,
+      frameId: world.frameId,
+    };
+  }
+
+  /* CAUTION: any other obstacle directly ahead, very close. */
+  const blocking = (world.obstacles || [])
+    .filter(
+      (o) =>
+        o.side === "center" &&
+        o.distanceMeters !== null &&
+        o.distanceMeters <= ATTENTION_OBSTACLE_M,
+    )
+    .sort((a, b) => a.distanceMeters - b.distanceMeters);
+
+  if (blocking.length > 0) {
+    const nearest = blocking[0];
+
+    return {
+      priority: "CAUTION",
+      key: "obstructionAhead",
+      message: templateFor("obstructionAhead", world.language, {
+        object: objectWord(world.language, nearest.class),
+      }),
+      rationale: `Obstacle "${nearest.class}" directly ahead at ~${nearest.distanceMeters} m.`,
+      confidence: nearest.confidence ?? 0.6,
+      frameId: world.frameId,
+    };
+  }
+
+  return null;
+}
+
+function templateFor(key, language, params) {
+  const table = ATTENTION_TEMPLATES[key];
+  if (!table) return null;
+  const lang = isSupportedLanguage(language) ? language : "en";
+  const fn = table[lang] || table.en;
+  return fn(params || undefined);
+}

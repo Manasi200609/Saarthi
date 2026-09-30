@@ -26,7 +26,21 @@
     "test:images": "npm run test:images --workspace backend",
     "test:live": "npm run test:live --workspace backend",
     "test:negative": "npm run test:negative --workspace backend",
-    "icons": "npm run icons --workspace backend"
+    "icons": "npm run icons --workspace backend",
+    "test:phase11-route-progress": "npm run test:phase11-route-progress --workspace backend",
+    "test:phase12-navigation-guidance": "npm run test:phase12-navigation-guidance --workspace backend",
+    "test:phase13-crossing-safety": "npm run test:phase13-crossing-safety --workspace backend",
+    "test:phase14-proactive-attention": "npm run test:phase14-proactive-attention --workspace backend",
+    "test:phase15-ors-adapters": "npm run test:phase15-ors-adapters --workspace backend",
+    "test:phase16-real-flow": "npm run test:phase16-real-flow --workspace backend",
+    "test:phase17-route-relevance": "npm run test:phase17-route-relevance --workspace backend",
+    "test:phase18-ors-contract": "npm run test:phase18-ors-contract --workspace backend",
+    "test:phase19-ors-parse": "npm run test:phase19-ors-parse --workspace backend",
+    "test:phase20-pelias": "npm run test:phase20-pelias --workspace backend",
+    "test:live-ors": "npm run test:live-ors --workspace backend",
+    "test:phase21-hazard-vision": "npm run test:phase21-hazard-vision --workspace backend",
+    "test:phase22-intent-routing": "npm run test:phase22-intent-routing --workspace backend",
+    "test:live-cloudinary-vision": "npm run test:live-cloudinary-vision --workspace backend"
   },
   "devDependencies": {
     "npm-run-all2": "^8.0.4"
