@@ -26,3 +26,9 @@ frontend/dist/
 
 # OS
 .DS_Store
+
+.freebuff/
+
+.freebuff/
+
+backend/tests/
