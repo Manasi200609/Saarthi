@@ -18,7 +18,13 @@ import {
 } from "../services/placeSearch.js";
 import { MockPlacesProvider } from "../providers/mockPlaces.js";
 import { parseDestinationIntent } from "../services/destinationIntent.js";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
 import { readFileSync } from "node:fs";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const backendDir = join(here, "..");
+const resolveProdSrc = (p) => join(backendDir, p);
 
 let pass = 0;
 let fail = 0;
@@ -217,8 +223,8 @@ async function main() {
     );
     // Source-level guarantee: no real-looking absolute coordinate literal
     // (2-3 integer digits + 3+ fraction digits) in production P4 files.
-    const serviceSrc = readFileSync("backend/services/placeSearch.js", "utf8");
-    const mockSrc = readFileSync("backend/providers/mockPlaces.js", "utf8");
+    const serviceSrc = readFileSync(resolveProdSrc("services/placeSearch.js"), "utf8");
+    const mockSrc = readFileSync(resolveProdSrc("providers/mockPlaces.js"), "utf8");
     const coordLiteral = /[^0-9.]([0-9]{2,3}\.[0-9]{3,})/g;
     report(
       "12c. no hardcoded coordinate literals in production P4 sources",

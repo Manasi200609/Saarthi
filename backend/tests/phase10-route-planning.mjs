@@ -26,6 +26,17 @@ import {
 import { MockPlacesProvider } from "../providers/mockPlaces.js";
 import { readFileSync } from "node:fs";
 
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const backendDir = join(here, "..");
+
+// Resolve production-source paths from this file's own location — the test
+// is meant to run from the backend/tests directory (node --test) or the
+// backend directory, never from an arbitrary cwd.
+const resolveProdSrc = (p) => join(backendDir, p);
+
 let pass = 0;
 let fail = 0;
 function report(name, ok, detail) {
@@ -363,8 +374,8 @@ export async function mainPart2(service) {
 
   // 24. No hardcoded real-world location in production route code
   {
-    const routeSrc = readFileSync("backend/services/routePlanning.js", "utf8");
-    const mockSrc = readFileSync("backend/providers/mockRoutes.js", "utf8");
+    const routeSrc = readFileSync(resolveProdSrc("services/routePlanning.js"), "utf8");
+    const mockSrc = readFileSync(resolveProdSrc("providers/mockRoutes.js"), "utf8");
     const coordLiteral = /[^0-9.]([0-9]{2,3}\.[0-9]{3,})/g;
     const cityLeak = /pune|mumbai|delhi|bangalore/i;
     report(

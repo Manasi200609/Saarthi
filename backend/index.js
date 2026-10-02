@@ -495,7 +495,49 @@ app.use(
 
       callback(null, false);
     },
+    // TEMPORARY DIAGNOSTIC: let deployed-frontend JS read the identity
+    // headers (custom headers are invisible to fetch without this).
+    exposedHeaders: [
+      "X-Sarthi-Backend",
+      "X-Sarthi-Places-Provider",
+      "X-Sarthi-Routes-Provider",
+    ],
   }),
+);
+
+/*
+ * TEMPORARY DIAGNOSTIC (deployed-connection audit — remove once the
+ * production origin is verified): tags every /api response with the
+ * backend's deployment identity and the RESOLVED navigation providers,
+ * so a phone hearing a synthetic destination name can be traced to the
+ * exact instance serving it. Names/ids/booleans only — never secrets.
+ */
+const SARTHI_DEPLOYMENT_ID =
+  process.env.RENDER_SERVICE_ID ||
+  process.env.RENDER_GIT_COMMIT ||
+  process.env.SARTHI_DEPLOYMENT_ID ||
+  "local-dev";
+
+app.use(
+  "/api",
+  (req, res, next) => {
+    res.setHeader(
+      "X-Sarthi-Backend",
+      String(SARTHI_DEPLOYMENT_ID).slice(0, 60),
+    );
+
+    res.setHeader(
+      "X-Sarthi-Places-Provider",
+      placesProvider.name,
+    );
+
+    res.setHeader(
+      "X-Sarthi-Routes-Provider",
+      routesProvider.name,
+    );
+
+    next();
+  },
 );
 
 /* -------------------------------------------------------------------------- */
@@ -1636,6 +1678,19 @@ async function handleDestinationRequest({
       code:
         "NAVIGATION_STARTED",
 
+      /* TEMPORARY DIAGNOSTIC (deployed-connection audit — remove once
+       * verified): proves WHICH backend answered and whether its places
+       * provider is mock, distinguishable from any client-side caching
+       * or stale-bundle effect. Names/booleans only — never secrets. */
+      diagnostic: {
+        backend: String(SARTHI_DEPLOYMENT_ID).slice(0, 60),
+        placesProvider: placesProvider.name,
+        routesProvider: routesProvider.name,
+        placesMock: placesProvider.isMock === true,
+        routesMock: routesProvider.isMock === true,
+        at: new Date().toISOString(),
+      },
+
       navigation:
         started,
 
@@ -1806,6 +1861,12 @@ app.post(
               code:
                 navigationResult.code,
             },
+
+            /* TEMPORARY DIAGNOSTIC (deployed-connection audit — remove
+             * once verified): surfaces on the /api/intent response the
+             * phone actually receives. */
+            diagnostic:
+              navigationResult.diagnostic,
 
             ocrRequested: false,
 
