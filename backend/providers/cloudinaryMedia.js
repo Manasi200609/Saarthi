@@ -1,17 +1,26 @@
 /**
- * MediaProvider over Cloudinary. The frame IS a Cloudinary asset: add-on
- * detections/captions/OCR arrive in the upload response, and the delivery URL
- * (f_auto,q_auto) is what the reasoner analyses.
+ * MediaProvider over Cloudinary. The frame IS a Cloudinary asset: the
+ * upload is PLAIN (no AI Content Analysis add-ons — see below), and the
+ * delivery URL (f_auto,q_auto) is what downstream consumers analyse: the
+ * reasoner image and the Cloudinary AI Vision targeted hazard check.
+ *
+ * ADD-ON NOTE (AI Content Analysis removed, 2026-09): the account does NOT
+ * subscribe to the AI Content Analysis add-on, and every upload that
+ * requested it failed with "You don't have an active subscription for
+ * Cloudinary AI Content Analysis" — the media pipeline could not host a
+ * single frame. The architecture is intentional: Cloudinary upload provides
+ * the hosted image; Cloudinary AI Vision (cloudinaryAiVision.js) provides
+ * the targeted visual interrogation of that URL. Broad scene perception
+ * remains
+ * the media provider's own path (groq-vision / add-on detection if ever
+ * subscribed). parseCloudinaryResult stays defensive: with plain uploads
+ * info.detection is absent -> detections=[] + detectionUnavailable=true,
+ * which downstream reads as "unknown", never "no hazard".
  */
 import { v2 as cloudinary } from "cloudinary";
 import { makeObservation, makeDetectedObject } from "../domain.js";
 
 cloudinary.config(true); // also honours the CLOUDINARY_URL env var if set
-
-const ANALYSIS_ADDONS = {
-  detection: "coco_v2",
-  captioning: "cloudinary_ai",
-};
 
 const OCR_ADDON = { ocr: "adv_ocr" };
 
@@ -137,10 +146,10 @@ export class CloudinaryMediaProvider {
         folder: `sarthi/${upload.sessionId}`,
         resource_type: "image",
         // Only request OCR when the user actually asked to read text — the
-        // add-on has separate quota/credits.
+        // add-on has separate quota/credits. NO detection/captioning add-ons
+        // here: they are unentitled (see module docblock) and requesting
+        // them made every frame upload fail.
         ...(upload.withOcr ? { ocr: OCR_ADDON.ocr } : {}),
-        detection: ANALYSIS_ADDONS.detection,
-        captioning: ANALYSIS_ADDONS.captioning,
       },
     );
 

@@ -7,7 +7,8 @@
  *
  *   1. happy path: valid GeoJSON -> normalized Sarthi place contract
  *   2. the user's GPS fix drives focus.point / boundary.circle (km)
- *   3. natural-language destination categories map to sensible Pelias queries
+ *   3. VERBATIM-FIRST general free-text search: the extracted query reaches
+ *      Pelias exactly as spoken — no primary category table
  *   4. malformed / structurally-broken responses are rejected honestly
  *   5. HTTP 4xx / 5xx map to PROVIDER_UNAVAILABLE with the provider detail
  *   6. features without finite coordinates are dropped — never fabricated
@@ -197,23 +198,31 @@ const PELIAS_OK = {
 }
 
 /* ---------------------------------------------------------------------- */
-/* 3. Natural-language destination categories                             */
+/* 3. VERBATIM-FIRST general free-text search (architectural contract)     */
+/* The extracted destination query reaches Pelias EXACTLY as spoken — no   */
+/* primary category table. Category words keep their fallback chains, but  */
+/* those run only on a zero-result primary answer (section 3b).            */
 /* ---------------------------------------------------------------------- */
 
-for (const [spoken, expected] of [
-  ["pharmacy", "pharmacy"],
-  ["hospitals", "hospital"],
-  ["cafe", "cafe"],
-  ["coffee", "cafe"],
-  ["restaurants", "restaurant"],
+for (const spoken of [
+  "pharmacy",
+  "hospitals",
+  "cafe",
+  "coffee",
+  "restaurants",
+  "flower shop",
+  "bookstore",
+  "petrol pump",
+  "temple",
+  "starbucks",
 ]) {
   const { impl, calls } = captureFetch(() => jsonResponse(PELIAS_OK));
   const provider = new PeliasPlacesProvider("test-key", impl);
   const service = new PlaceSearchService(provider);
   await service.searchPlaces({ query: spoken, origin: ORIGIN, limit: 5 });
   const text = new URL(calls[0].url).searchParams.get("text");
-  report(`category "${spoken}" searches Pelias for "${expected}"`,
-    text === expected, text);
+  report(`query "${spoken}" reaches Pelias VERBATIM as the primary text`,
+    text === spoken, text);
 }
 
 {
@@ -290,24 +299,37 @@ const PELIAS_EMPTY = {
     `${calls.length} request(s)`);
 }
 
-for (const [spoken, expected] of [
-  ["hospital", ["hospital", "krankenhaus", "ospedale", "hôpital"]],
-  ["clinics", ["clinic", "klinik"]],
+/* Stage expectations under the TWO-STAGE radius contract: every query runs
+ * its text chain first at r=2; ONLY if all of that came back empty does the
+ * SAME text prefix repeat once at r=10 (WIDE_RADIUS_KM), capped at 4 texts. */
+for (const [spoken, narrow, wide] of [
+  ["hospital", ["hospital", "krankenhaus", "ospedale", "hôpital"], ["hospital", "krankenhaus", "ospedale", "hôpital"]],
+  ["hospitals", ["hospitals", "hospital", "krankenhaus", "ospedale", "hôpital"], ["hospitals", "hospital", "krankenhaus", "ospedale"]],
+  ["clinics", ["clinics", "clinic", "klinik"], ["clinics", "clinic", "klinik"]],
+  ["coffee", ["coffee", "cafe"], ["coffee", "cafe"]],
+  ["groceries", ["groceries", "grocery", "supermarket"], ["groceries", "grocery", "supermarket"]],
+  ["chemist", ["chemist", "pharmacy", "apotheke", "farmacia", "pharmacie", "apteka"], ["chemist", "pharmacy", "apotheke", "farmacia"]],
+  ["flower shop", ["flower shop"], ["flower shop"]],
 ]) {
   const { impl, calls } = captureFetch(() => jsonResponse(PELIAS_EMPTY));
   const provider = new PeliasPlacesProvider("test-key", impl);
   await provider.searchPlaces({ query: spoken, origin: ORIGIN, limit: 5 });
   const texts = calls.map((c) => new URL(c.url).searchParams.get("text"));
-  report(`"${spoken}" chain is exactly: ${expected.join(" -> ")}`,
-    JSON.stringify(texts) === JSON.stringify(expected),
-    texts.join(" -> "));
+  const radii = calls.map((c) => new URL(c.url).searchParams.get("boundary.circle.radius"));
+  report(
+    `"${spoken}": r=2 chain [${narrow.join(" -> ")}] then r=10 chain [${wide.join(" -> ")}]`,
+    JSON.stringify(texts) === JSON.stringify([...narrow, ...wide]) &&
+      radii.slice(0, narrow.length).every((r) => r === "2") &&
+      radii.slice(narrow.length).every((r) => r === "10"),
+    `${texts.map((t, i) => `${t}@r${radii[i]}`).join(" -> ")}`,
+  );
 }
 
 {
   /* Queries whose canonical text has NO fallback entry are searched verbatim
-   * and never retried (prototype-name-safe): one request each. The bakery
-   * query goes through the real intent path — the provider receives the
-   * already-normalized word, exactly as in production. */
+   * at r=2, then — still empty — once more at r=10 (wide stage). NEVER with
+   * a rewritten text (prototype-name-safe): the fallback words below must
+   * never appear. */
   const { impl, calls } = captureFetch(() => jsonResponse(PELIAS_EMPTY));
   const provider = new PeliasPlacesProvider("test-key", impl);
   const service = new PlaceSearchService(provider);
@@ -318,10 +340,16 @@ for (const [spoken, expected] of [
   await service.searchPlaces({ query: bakeryIntent.query, origin: ORIGIN, limit: 5 }).catch(() => {});
 
   const texts = calls.map((c) => new URL(c.url).searchParams.get("text"));
-  report("verbatim/unknown words never trigger fallbacks (3 requests total)",
-    calls.length === 3 &&
-      texts[0] === "pune station" && texts[1] === "constructor" && texts[2] === "bakery",
-    texts.join(" -> "));
+  const radii = calls.map((c) => new URL(c.url).searchParams.get("boundary.circle.radius"));
+  report(
+    "verbatim/unknown words never trigger text fallbacks (2 requests each: r=2, r=10)",
+    calls.length === 6 &&
+      texts[0] === "pune station" && texts[1] === "pune station" &&
+      texts[2] === "constructor" && texts[3] === "constructor" &&
+      texts[4] === "bakery" && texts[5] === "bakery" &&
+      radii.every((r, i) => r === (i % 2 === 0 ? "2" : "10")),
+    texts.join(" -> "),
+  );
 }
 
 {
@@ -387,6 +415,43 @@ for (const [spoken, expected] of [
       new URL(calls[0].url).searchParams.get("text") === "hospital" &&
       new URL(calls[1].url).searchParams.get("text") === "krankenhaus",
     calls.map((c) => new URL(c.url).searchParams.get("text")).join(" -> "));
+}
+
+{
+  /* WIDE-STAGE SUCCESS: when the r=2 attempt is empty, the SAME verbatim
+   * text runs once at r=10 and those features are returned — never dropped,
+   * never re-sorted, never fabricated. "temple" has no fallback entry, so
+   * the whole flow is exactly 2 requests: r=2 empty -> r=10 hits. */
+  const { impl, calls } = captureFetch((n) =>
+    n === 1 ? jsonResponse(PELIAS_EMPTY) : jsonResponse(PELIAS_OK),
+  );
+  const provider = new PeliasPlacesProvider("test-key", impl);
+  const service = new PlaceSearchService(provider);
+
+  const result = await service.searchPlaces({ query: "temple", origin: ORIGIN, limit: 5 });
+
+  const radii = calls.map((c) => new URL(c.url).searchParams.get("boundary.circle.radius"));
+  report("wide stage returns real candidates when the 2km search is empty",
+    result.candidates.length === 2 &&
+      calls.length === 2 &&
+      new URL(calls[0].url).searchParams.get("text") === "temple" &&
+      new URL(calls[1].url).searchParams.get("text") === "temple" &&
+      radii[0] === "2" && radii[1] === "10",
+    `${result.candidates.length} candidate(s); radii=${radii.join(",")}`);
+}
+
+{
+  /* NO FIX -> NO WIDE STAGE: without a valid focus there is no circle to
+   * widen, so the search stays single-attempt with no boundary params. */
+  const { impl, calls } = captureFetch(() => jsonResponse(PELIAS_EMPTY));
+  const provider = new PeliasPlacesProvider("test-key", impl);
+
+  await provider.searchPlaces({ query: "temple", limit: 5 }).catch(() => {});
+
+  report("search without a GPS fix stays single-stage (no boundary params)",
+    calls.length === 1 &&
+      new URL(calls[0].url).searchParams.get("boundary.circle.lat") === null,
+    `${calls.length} request(s)`);
 }
 
 /* ---------------------------------------------------------------------- */

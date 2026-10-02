@@ -560,6 +560,72 @@ a:focus-visible {
   .mic-button.listening .dot { animation: none; }
 }
 
+/* ============================================================================
+   SPLASH — the app's own brief opening screen.
+   Warm black, existing logo, gold accent, calm. Fades in/out only; under
+   prefers-reduced-motion everything is static and it simply disappears.
+   ========================================================================== */
+
+.splash {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 24px;
+  background: var(--sarthi-bg);
+  opacity: 1;
+  transition: opacity 0.35s ease;
+}
+
+.splash--leaving { opacity: 0; }
+
+.splash-logo {
+  width: min(46vw, 180px);
+  height: auto;
+  user-select: none;
+  animation: splash-in 0.7s ease-out both;
+}
+
+.splash-name {
+  font-family: var(--font-display);
+  font-size: clamp(1.6rem, 6vw, 2.1rem);
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--sarthi-gold);
+  animation: splash-in 0.7s ease-out 0.12s both;
+}
+
+.splash-tagline {
+  max-width: 30ch;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  letter-spacing: 0.06em;
+  line-height: 1.6;
+  color: var(--sarthi-muted);
+  animation: splash-in 0.7s ease-out 0.22s both;
+}
+
+@keyframes splash-in {
+  from { opacity: 0; transform: scale(0.97); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .splash,
+  .splash-logo,
+  .splash-name,
+  .splash-tagline {
+    animation: none;
+    transition: none;
+  }
+}
+
 .mic-button .dot { width: 10px; height: 10px; border-radius: 50%; background: currentColor; }
 
 .mic-hint {

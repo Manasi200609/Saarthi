@@ -221,6 +221,16 @@ for (const [utterance, expectedTarget] of [
   ["which is the nearest supermarket", "supermarket"],
   ["can you take me to the nearest cafe", "cafe"],
   ["nearest restaurant", "restaurant"],
+  /* General natural-language destinations (no category table): the
+   * extracted words become the navigation destination query. */
+  ["where can I buy flowers", "flowers"],
+  ["where can I get coffee", "coffee"],
+  ["I need a petrol pump", "petrol pump"],
+  ["take me to Pune railway station", "Pune railway station"],
+  ["find a place to eat", "place to eat"],
+  ["take me to Starbucks", "Starbucks"],
+  ["find the nearest bookstore", "bookstore"],
+  ["is there a bus stop near me", "bus stop"],
 ]) {
   const { sessionId } = await newSession();
   const r = await postIntent(sessionId, utterance, ORIGIN);

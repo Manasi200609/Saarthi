@@ -162,6 +162,20 @@ const perceptionOutageSpokenAt = new Map();
 const PERCEPTION_OUTAGE_SPEAK_COOLDOWN_MS = 20000;
 
 /*
+ * Bounded outage retry/backoff bookkeeping: consecutive transient failures
+ * per session drive (a) the single-flight retry delay handed back to the
+ * client (retryAfterMs — exponential with a hard cap, so the frontend backs
+ * off instead of hammering a rate-limited provider) and (b) a ONE-TIME
+ * escalation of the outage wording after a sustained failure streak. The
+ * counter resets on the first successful analysis and is cleared when the
+ * session ends.
+ */
+const perceptionOutageConsecutive = new Map();
+const PERCEPTION_RETRY_BASE_MS = 2000;
+const PERCEPTION_RETRY_MAX_MS = 15000;
+const PERCEPTION_OUTAGE_SUSTAINED_FRAMES = 3;
+
+/*
  * Cloudinary AI Vision — targeted mobility-hazard interrogation.
  * Perception evidence only: results feed the SAME route-relevance gate and
  * guidance bookkeeping as proactive attention; they never bypass safety
@@ -620,6 +634,9 @@ app.delete(
     corridorFixes.delete(id);
     hazardVisionState.delete(id);
 
+    perceptionOutageSpokenAt.delete(id);
+    perceptionOutageConsecutive.delete(id);
+
     navigationStore.delete(id);
 
     res.json({
@@ -768,14 +785,38 @@ app.post(
           return;
         }
 
-        lastFrames.set(
+        /*
+         * Bounded outage bookkeeping: count CONSECUTIVE transient failures
+         * so the wording can escalate once, and derive the single-flight
+         * retry delay the client should honor before sending its next
+         * frame (exponential: 2s, 4s, 8s, capped at 15s). The FIRST
+         * failure drops the cached last-good frame (an outage frame is
+         * worthless as recovery context); later consecutive failures keep
+         * whatever last-success context existed so recovery builds on it.
+         */
+        const consecutive =
+          (perceptionOutageConsecutive.get(sessionId) || 0) + 1;
+
+        perceptionOutageConsecutive.set(
           sessionId,
-          {
-            publicId: undefined,
-            secureUrl: undefined,
-            base64: undefined,
-            at: Date.now(),
-          },
+          consecutive,
+        );
+
+        if (consecutive === 1) {
+          lastFrames.set(
+            sessionId,
+            {
+              publicId: undefined,
+              secureUrl: undefined,
+              base64: undefined,
+              at: Date.now(),
+            },
+          );
+        }
+
+        const retryAfterMs = Math.min(
+          PERCEPTION_RETRY_BASE_MS * 2 ** (consecutive - 1),
+          PERCEPTION_RETRY_MAX_MS,
         );
 
         const observation =
@@ -819,6 +860,30 @@ app.post(
           );
         }
 
+        /*
+         * Voice UX: the standard outage line speaks at most once per
+         * cooldown; a SUSTAINED outage (>= PERCEPTION_OUTAGE_SUSTAINED_FRAMES
+         * consecutive failures) upgrades the wording exactly once, at the
+         * next cooldown-eligible frame — one honest "still degraded,
+         * navigation continues" update instead of a repeated apology.
+         * Navigation instructions keep the channel between these sparse
+         * outage messages.
+         */
+        const sustainedOutage =
+          consecutive >= PERCEPTION_OUTAGE_SUSTAINED_FRAMES;
+
+        const outageMessage = sustainedOutage
+          ? t3(updated.language, {
+              en: "I still can't look around. Navigation continues — I'll resume watching as soon as I can.",
+              hi: "मैं अभी भी आस-पास नहीं देख पा रहा हूँ। नेविगेशन जारी है — जैसे ही होगा, मैं देखना शुरू कर दूँगा।",
+              mr: "मी अजून आजूबाजूला पाहू शकत नाही. नेव्हिगेशन सुरू आहे — शक्य होताच मी पुन्हा पाहण्यास सुरुवात करेन.",
+            })
+          : t3(updated.language, {
+              en: "I can't look around right now. Please pause while I try again.",
+              hi: "मैं अभी आस-पास नहीं देख पा रहा हूँ। कृपया रुकें, मैं दोबारा कोशिश करता हूँ।",
+              mr: "मी आता आजूबाजूला पाहू शकत नाही. कृपया थांबा, मी पुन्हा प्रयत्न करतो.",
+            });
+
         res.json({
           frameId:
             observation.frameId,
@@ -845,13 +910,7 @@ app.post(
             language:
               updated.language,
 
-            message: t3(updated.language, {
-              en: "I can't look around right now. Please pause while I try again.",
-
-              hi: "मैं अभी आस-पास नहीं देख पा रहा हूँ। कृपया रुकें, मैं दोबारा कोशिश करता हूँ।",
-
-              mr: "मी आता आजूबाजूला पाहू शकत नाही. कृपया थांबा, मी पुन्हा प्रयत्न करतो.",
-            }),
+            message: outageMessage,
 
             rationale:
               "Perception temporarily unavailable — navigation continues; watching for recovery.",
@@ -866,6 +925,10 @@ app.post(
 
           speak: shouldAnnounce,
 
+          perceptionUnavailable: true,
+
+          retryAfterMs,
+
           crossing: null,
 
           navigation:
@@ -876,6 +939,14 @@ app.post(
 
         return;
       }
+
+      /*
+       * A successful analysis ends all outage bookkeeping: the next
+       * transient failure counts from one again, the standard (not the
+       * sustained) wording applies, and the client's retry delay resets.
+       * Recovery requires no user action and no session restart.
+       */
+      perceptionOutageConsecutive.delete(sessionId);
 
       lastFrames.set(
         sessionId,
@@ -3232,9 +3303,20 @@ function publicWorld(state) {
     null;
 
   if (clone) {
+    // Freshness is judged against the last USEFUL observation
+    // (lastSuccessfulAt), not the last frame arrival. During a perception
+    // outage, degraded frames keep lastUpdate fresh but cannot extend the
+    // validity of the last real observation — the world goes stale when the
+    // last success grows old, so old visual facts are never presented as
+    // current just because frames keep flowing.
+    const visualAt =
+      typeof clone.lastSuccessfulAt === "number"
+        ? clone.lastSuccessfulAt
+        : clone.lastUpdate || 0;
+
     const ageMs =
       Date.now() -
-      (clone.lastUpdate || 0);
+      visualAt;
 
     clone.perceptionAgeMs =
       Math.max(0, ageMs);

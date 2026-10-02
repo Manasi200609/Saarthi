@@ -7,7 +7,7 @@ export function Landing(props) {
   return (
     <div className="landing">
       <div className="kicker">
-        AI MOBILITY COMPANION · HACKINDIA × CLOUDINARY 2026
+        AI MOBILITY COMPANION
       </div>
       <h1>
         The city,{" "}
@@ -67,10 +67,9 @@ export function Landing(props) {
       )}
 
       <p className="footnote">
-        <strong>Assistive, not authoritative.</strong> A hackathon
-        prototype. Sarthi does not replace a white cane, a guide dog, or
-        trained orientation & mobility instruction. It never declares a road
-        safe to cross. Pipeline:{" "}
+        <strong>Assistive, not authoritative.</strong> Sarthi does not
+        replace a white cane, a guide dog, or trained orientation & mobility
+        instruction. It never declares a road safe to cross. Pipeline:{" "}
         {props.health
           ? `${
               props.health.media.name +

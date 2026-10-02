@@ -297,7 +297,13 @@ export class SafetyPriorityEngine {
   async decideWithLlm(world, observation) {
     // Stale world state: do not hand old facts to the LLM and do not repeat
     // clear guidance from them — voice the uncertainty deterministically.
-    const ageMs = now() - (world.lastUpdate || 0);
+    // Age is measured from the last USEFUL observation when known
+    // (lastSuccessfulAt) so outage frames refreshing lastUpdate cannot keep
+    // old facts current; hand-built worlds without the field behave as
+    // before via the lastUpdate fallback.
+    const ageMs =
+      now() -
+      ((world.lastSuccessfulAt ?? world.lastUpdate) || 0);
     if (ageMs > STALE_MS) {
       return {
         decision: {
@@ -568,7 +574,15 @@ export function evaluateAttention(world, frameInfo) {
 
   if (frameInfo && frameInfo.stale === true) return null;
 
-  if (Date.now() - (world.lastUpdate || 0) > ATTENTION_STALE_MS) return null;
+  // Same lastUsefulAt rule as decideWithLlm: outage frames refresh
+  // lastUpdate but not lastSuccessfulAt, so a proactive hazard must come
+  // from a genuinely recent observation, not from stale facts kept
+  // artificially fresh by a failure stream.
+  if (
+    Date.now() - ((world.lastSuccessfulAt ?? world.lastUpdate) || 0) >
+    ATTENTION_STALE_MS
+  )
+    return null;
 
   /* CRITICAL: a staircase in the immediate walking path. */
   const staircase = (world.obstacles || []).find(

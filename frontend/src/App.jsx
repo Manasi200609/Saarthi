@@ -9,11 +9,21 @@ import {
 } from "../../shared/languages.js";
 import { Landing } from "./components/Landing.jsx";
 import { Live } from "./components/Live.jsx";
+import { Splash } from "./components/Splash.jsx";
 
 const FRAME_INTERVAL_MS = 4500;
 
+/* Hard ceiling for the perception retry delay honored from the backend's
+ * retryAfterMs during a provider outage. The backend caps it at 15 s; this
+ * local bound is defense-in-depth against a malicious/buggy value and is
+ * independent of any user input. */
+const PERCEPTION_RETRY_MAX_MS = 15000;
+
 export function App() {
-  const [phase, setPhase] = useState("landing");
+  // The app's own brief splash screen precedes the landing phase. Purely
+  // visual: it delays no permission prompt, API call, or state Sarthi
+  // depends on — every hook below runs normally while it shows.
+  const [phase, setPhase] = useState("splash");
   const [language, setLanguage] = useState("en");
   const [health, setHealth] = useState(null);
   const [error, setError] = useState(null);
@@ -55,6 +65,18 @@ export function App() {
   const busyRef = useRef(false);
   const speakingRef = useRef(false);
 
+  /*
+   * Perception-outage UX state (driven by the backend's HTTP 200 degraded
+   * frame): the backend returns a single bounded retry delay per
+   * consecutive failure (exponential 2 s..15 s). Until it elapses the
+   * frame loop idles WITHOUT capturing or uploading anything — no queue of
+   * stale frames builds up and a rate-limited provider gets breathing
+   * space. Recovery needs no user action: the loop keeps ticking and the
+   * next eligible tick simply succeeds. GPS updates and navigation run on
+   * their own independent single-flight loops and are unaffected.
+   */
+  const perceptionRetryUntilRef = useRef(0);
+
   // One navigation update in flight at a time; never overlapping requests.
   const navigationUpdateRef = useRef(false);
   const navLastSentRef = useRef(null);
@@ -74,6 +96,10 @@ export function App() {
   const languageRef = useRef("en");
   const phaseRef = useRef(phase);
   const timerRef = useRef(null);
+
+  const endSplash = useCallback(() => {
+    setPhase((current) => (current === "splash" ? "landing" : current));
+  }, []);
 
   /* The speech hook tracks the SELECTED language so speech recognition uses
    * the matching model (hi-IN / mr-IN / en-IN). Hardcoding "en" here would
@@ -275,6 +301,18 @@ export function App() {
       return;
     }
 
+    /*
+     * Outage backoff: during a transient perception failure the backend
+     * returned HTTP 200 + retryAfterMs. Until it elapses (bounded locally
+     * by PERCEPTION_RETRY_MAX_MS) the loop captures and uploads NOTHING;
+     * the tick itself continues, so recovery is picked up on the very next
+     * slot with no user action.
+     */
+    if (Date.now() < perceptionRetryUntilRef.current) {
+      scheduleTick();
+      return;
+    }
+
     const sessionId = sessionIdRef.current;
 
     const frameStatus = {};
@@ -342,14 +380,25 @@ export function App() {
       }
 
       if (liveRef.current && result.speak) {
-        setStage("speak");
+        /*
+         * Outage speech discipline: the backend's shouldAnnounce already
+         * encodes the full policy (once per 20 s cooldown + one-time
+         * sustained-outage escalation), so a degraded frame speaks only
+         * when the backend says so; repeated degraded frames carry
+         * speak:false and stay silent here. Recovery is silent — normal
+         * perception output (and navigation instructions) simply resumes,
+         * so perception messages never drown navigation.
+         */
+        if (!(result.perceptionUnavailable === true && !result.shouldAnnounce)) {
+          setStage("speak");
 
-        await speakAsync(
-          result.decision.message,
-          result.decision.language,
-        );
+          await speakAsync(
+            result.decision.message,
+            result.decision.language,
+          );
 
-        pushTranscript("system", result.decision.message);
+          pushTranscript("system", result.decision.message);
+        }
       }
 
       // Crossing interaction prompts are spoken ahead of everything else
@@ -377,10 +426,21 @@ export function App() {
        * continues either way (finally: scheduleTick). */
       const message = err && err.message ? err.message : String(err);
 
-      setError(
-        /\{\\?"error|perception provider failed|rate limited|timed out/i.test(
+      /* Bound the retry wait if this failure is a perception outage; a
+       * non-perception error leaves the existing retryUntil alone. The
+       * frame loop keeps ticking either way (finally -> scheduleTick). */
+      const isPerceptionOutage =
+        /\{\\?"error|perception provider failed|rate limited|timed out|timed out after|network error/i.test(
           message,
-        )
+        );
+
+      if (isPerceptionOutage) {
+        perceptionRetryUntilRef.current =
+          Date.now() + PERCEPTION_RETRY_MAX_MS;
+      }
+
+      setError(
+        isPerceptionOutage
           ? "Perception is temporarily unavailable. Keeping you guided — trying again."
           : message,
       );
@@ -403,6 +463,22 @@ export function App() {
     setWorld(result.worldState);
     setLastFrame(result);
     setMock(Boolean(result.mock));
+
+    /*
+     * Perception-outage bookkeeping (HTTP 200 honest degraded frame):
+     * arm the bounded backoff from the backend's retryAfterMs (clamped —
+     * never trust an unbounded value). Normal frames carry no
+     * retryAfterMs and leave the (already elapsed) gate alone.
+     */
+    if (result.perceptionUnavailable === true) {
+      const retryAfterMs = Number(result.retryAfterMs);
+      const clampedMs =
+        Number.isFinite(retryAfterMs) && retryAfterMs > 0
+          ? Math.min(retryAfterMs, PERCEPTION_RETRY_MAX_MS)
+          : PERCEPTION_RETRY_MAX_MS;
+
+      perceptionRetryUntilRef.current = Date.now() + clampedMs;
+    }
 
     // The backend may include navigation state alongside perception.
     if (result.navigation) {
@@ -858,6 +934,10 @@ export function App() {
         .concat(world.obstacles)
         .concat(world.landmarks)
     : [];
+
+  if (phase === "splash") {
+    return <Splash onDone={endSplash} />;
+  }
 
   return phase !== "live" ? (
     <Landing

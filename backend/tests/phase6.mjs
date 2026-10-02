@@ -10,8 +10,10 @@
  *
  * Usage: node tests/phase6.mjs   (from backend/) or: npm run test:phase6 (repo root)
  */
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+const here = dirname(fileURLToPath(import.meta.url));
 import { parseCloudinaryResult } from "../providers/cloudinaryMedia.js";
 import { withTimeout } from "../providers/geminiReasoner.js";
 import { loadConfig } from "../config.js";
@@ -74,6 +76,36 @@ function report(name, ok, detail) {
   report(
     "unit: add-ons absent -> detectionUnavailable=true, no detections",
     result.detectionUnavailable === true && result.detections.length === 0,
+  );
+  // Regression lock (AI Content Analysis removal): the production upload
+  // must be PLAIN — requesting the unentitled coco_v2/cloudinary_ai add-ons
+  // made every frame upload fail with "You don't have an active subscription
+  // for Cloudinary AI Content Analysis". Assert the source never re-attaches
+  // them, and that the honest plain-upload result (info absent) is exactly
+  // what the media provider maps into the MediaProvider contract.
+  const mediaSource = readFileSync(
+    join(here, "..", "providers", "cloudinaryMedia.js"),
+    "utf8",
+  );
+  report(
+    "unit: production upload requests NO AI Content Analysis add-ons (source)",
+    !/coco_v2/.test(mediaSource) &&
+      !/captioning:\s*/.test(mediaSource) &&
+      !/detection:\s*ANALYSIS_ADDONS/.test(mediaSource) &&
+      !/const ANALYSIS_ADDONS/.test(mediaSource),
+  );
+  const plain = parseCloudinaryResult({
+    public_id: "sarthi/sess/f1",
+    width: 640,
+    height: 480,
+  });
+  report(
+    "unit: plain upload result maps honestly (unknown, never no-hazard)",
+    plain.publicId === "sarthi/sess/f1" &&
+      plain.detections.length === 0 &&
+      plain.detectionUnavailable === true &&
+      plain.caption === undefined &&
+      plain.ocrLines === undefined,
   );
   // Phase 7 regression: secureUrlFor must never crash or fabricate URLs
   // (the previous inline implementation referenced an undefined identifier,
@@ -196,6 +228,7 @@ function report(name, ok, detail) {
       CLOUDINARY_CLOUD_NAME: "",
       CLOUDINARY_API_KEY: "",
       CLOUDINARY_API_SECRET: "",
+      CLOUDINARY_AI_VISION: "",
       GEMINI_API_KEY: "",
     },
     cwd: process.cwd(),

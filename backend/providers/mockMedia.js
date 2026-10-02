@@ -14,9 +14,40 @@ export class MockMediaProvider {
   async analyseFrame(upload) {
     const sessionId = upload.sessionId;
     // Test hooks: sentinel-prefixed payloads (padded past the 100-char
-    // validation floor by the tests) simulate a provider crash and a
-    // successful-but-empty analysis, so both paths are exercisable without
+    // validation floor by the tests) simulate provider failures and a
+    // successful-but-empty analysis, so all paths are exercisable without
     // real credentials. base64("FAIL")=RkFJTA==, base64("EMPTY")=RU1QVFk=.
+    // The typed sentinels reproduce the EXACT error signatures the real
+    // Groq adapter produces for each transient class, so the server's
+    // transient classifier and the whole degraded-frame path can be
+    // exercised over real HTTP end-to-end.
+    if (upload.dataBase64.startsWith("UkFURUxJTUlU")) {
+      // base64("RATELIMIT") — Groq-shaped 429.
+      throw new Error(
+        "groq-vision rate limited (HTTP 429): Rate limit reached for model qwen/qwen3.8-27b on tokens per min (TPM)",
+      );
+    }
+    if (upload.dataBase64.startsWith("VElNRU9VVA==")) {
+      // base64("TIMEOUT") — adapter timeout.
+      throw new Error("groq-vision analyseFrame timed out after 20000ms");
+    }
+    if (upload.dataBase64.startsWith("U0VSVkVSNQ==")) {
+      // base64("SERVER5") — transient upstream 5xx.
+      throw new Error("groq-vision server error (HTTP 503): upstream overloaded");
+    }
+    if (upload.dataBase64.startsWith("RkVUQ0g=")) {
+      // base64("FETCH") — network-level failure.
+      throw new Error("fetch failed: network unreachable");
+    }
+    if (upload.dataBase64.startsWith("QVVUSA==")) {
+      // base64("AUTH") — permanent misconfiguration; must stay a hard 502.
+      throw new Error("groq-vision auth error (HTTP 401): API key rejected");
+    }
+    if (upload.dataBase64.startsWith("UkVDT1ZF")) {
+      // base64("RECOVER...") — a no-op marker: this sentinel frame falls
+      // through to normal scene generation, so a test drives failure ->
+      // failure -> recovery simply by switching which sentinel it sends.
+    }
     if (upload.dataBase64.startsWith("RkFJTA==")) {
       throw new Error("mock media provider: simulated provider failure");
     }

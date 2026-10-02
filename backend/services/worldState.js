@@ -48,6 +48,13 @@ export class WorldStateStore {
       sessionId,
       language,
       perceptionDegraded: false,
+      // Wall-clock of the last observation that carried USABLE visual data.
+      // A degraded outage frame (detectionUnavailable / sub-threshold) must
+      // never extend this timestamp — the last real observation has to age
+      // out towards STALE even while outage frames keep arriving. Seeded to
+      // Date.now() so a session that has never seen a frame is "fresh of
+      // nothing" rather than instantly stale.
+      lastSuccessfulAt: Date.now(),
     }));
     this._previousDetections.set(sessionId, []);
     return sessionId;
@@ -187,6 +194,18 @@ export class WorldStateStore {
     state.frameId = observation.frameId;
     state.lastUpdate = Date.now();
     state.perceptionDegraded = observation.confidence < 0.5;
+
+    // Freshness is measured against the last USEFUL observation, not the
+    // last arrival: outage frames (detectionUnavailable or sub-threshold
+    // confidence) update lastUpdate (so the pipeline knows frames still
+    // flow) but never push lastSuccessfulAt forward — an outage cannot
+    // silently keep old visual facts "current" forever.
+    const outageFrame =
+      observation.detectionUnavailable === true ||
+      observation.confidence < 0.5;
+    if (!outageFrame) {
+      state.lastSuccessfulAt = Date.now();
+    }
 
     this._previousDetections.set(sessionId, observation.objects);
     return state;

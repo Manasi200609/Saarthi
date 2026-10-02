@@ -29,12 +29,19 @@
  * - never fabricates coordinates: a feature without finite [lng, lat] is
  *   skipped, and an empty/unusable answer becomes an empty list (NO_RESULTS
  *   at the service layer), never a made-up point
- * - generic category words ("pharmacy", "hospital", ...) get a bounded
- *   local-language fallback chain (verified live: see FALLBACK_TERMS): the
- *   primary term is always tried first and every fallback is a REAL Pelias
- *   text search for venues actually NAMED that way — never a synthetic or
- *   interpolated result. A fallback only runs when the primary answer has
- *   zero usable records; any provider error still throws immediately.
+ * - VERBATIM-FIRST, RADIUS-ESCALATED search: the extracted destination
+ *   query ("flower shop", "bookstore", "Starbucks", "Pune railway
+ *   station", ...) IS the primary Pelias text — there is no primary
+ *   category table. Discovery generality comes from geometry, not
+ *   vocabulary: only when an attempt has ZERO usable records does the
+ *   search continue (a) down a SHORT bounded text chain (natural-language
+ *   venue-name aliases like "chemist" -> "pharmacy", live-verified local
+ *   venue names like "pharmacy" -> "apotheke" — every fallback a REAL
+ *   Pelias text search for venues actually NAMED that way, never a
+ *   synthetic or interpolated result), then (b) to ONE wide-radius pass
+ *   (WIDE_RADIUS_KM) over the same words, because the 2 km circle — not
+ *   missing synonyms — is the dominant zero-result cause near a boundary.
+ *   Any provider error still throws immediately.
  * - explicit failures: auth (401/403), rate limit (429), server (5xx),
  *   network and timeout all throw PlaceSearchError PROVIDER_UNAVAILABLE —
  *   this adapter never hides a failure
@@ -51,73 +58,136 @@ const PELIAS_SEARCH_URL = "https://api.heigit.org/pelias/v1/search";
 
 const DEFAULT_TIMEOUT_MS = 8000;
 
-/** How far from the user (metres) venues are searched. Matches the previous
- * ORS PoIs radius (2 km) so downstream navigation behavior is unchanged. */
+/** How far from the user (metres) venues are searched FIRST. Matches the
+ * previous ORS PoIs radius (2 km) so primary behavior is unchanged. */
 export const SEARCH_RADIUS_M = 2000;
+
+/**
+ * Wide-net radius (km) for the LAST-RESORT second stage, used only when the
+ * entire 2 km chain produced zero usable records.
+ *
+ * WHY (live-verified 2026-10, HeiGIT Pelias, Berlin Mitte): the 2 km
+ * boundary.circle is the dominant zero-result cause for venue names that
+ * exist just beyond it — text=temple returns 0 features at 2 km but a real
+ * Zen temple at 2.27 km as soon as the circle widens, and several other
+ * category words only resolve beyond 5 km. Text rewrites are NOT the
+ * general fix (a synonym dictionary is unbounded); widening the SAME words
+ * is. 10 km stays a walkable-mobility scale for a blind traveler and keeps
+ * focus.point biasing ordering toward the user. Every widened candidate
+ * still faces real walking-route selection (P5), so the wide net can
+ * surface a farther-but-valid venue; it can never fabricate one.
+ */
+export const WIDE_RADIUS_KM = 10;
 
 /** Max results requested from Pelias (Pelias caps size at 40). */
 export const MAX_PELIAS_RESULTS = 20;
 
 /**
- * Natural-language destinations -> Pelias query terms + layer hints.
- * The first word of the spoken query carries the destination sense
- * ("pharmacy", "hospital", ...). Multi-word destinations like "Pune station"
- * are searched verbatim — Pelias is a text search, not a category table.
- */
-const DESTINATION_TERMS = {
-  pharmacy: { text: "pharmacy", layers: "venue" },
-  chemist: { text: "pharmacy", layers: "venue" },
-  drugstore: { text: "pharmacy", layers: "venue" },
-  hospital: { text: "hospital", layers: "venue" },
-  clinic: { text: "clinic", layers: "venue" },
-  doctor: { text: "doctor", layers: "venue" },
-  restaurant: { text: "restaurant", layers: "venue" },
-  food: { text: "restaurant", layers: "venue" },
-  cafe: { text: "cafe", layers: "venue" },
-  coffee: { text: "cafe", layers: "venue" },
-  supermarket: { text: "supermarket", layers: "venue" },
-  grocery: { text: "supermarket", layers: "venue" },
-  bakery: { text: "bakery", layers: "venue" },
-  atm: { text: "atm", layers: "venue" },
-  bank: { text: "bank", layers: "venue" },
-  bus: { text: "bus stop", layers: "venue" },
-  train: { text: "train station", layers: "venue" },
-  station: { text: "station", layers: "venue" },
-  hotel: { text: "hotel", layers: "venue" },
-  park: { text: "park", layers: "venue" },
-  toilet: { text: "toilet", layers: "venue" },
-  restroom: { text: "toilet", layers: "venue" },
-};
-
-/** Broad mobility-relevant venue search when the query matches nothing. */
-const BROAD_TERM = { text: null, layers: "venue" };
-
-/**
- * Local-language venue-name fallbacks for generic category words, keyed by
- * the CANONICAL search text (so aliases like chemist/drugstore -> "pharmacy"
- * inherit them automatically).
+ * Fallback texts used ONLY when the primary (verbatim) query produced zero
+ * usable records. This is NOT the destination taxonomy — the intent parser
+ * is category-free and the primary search is always the user's own words —
+ * it is provider-search vocabulary refinement:
  *
- * WHY (live-verified 2026-09-29, HeiGIT Pelias, Berlin Mitte): Pelias text
- * search matches venue NAMES, and generic English category words are not
- * venue names outside anglophone regions. With the exact production params
- * (layers=venue, 2 km boundary circle):
- *   text=pharmacy  -> 0 features,  text=hospital -> 0 features,
- *   text=clinic    -> 0 features
- * while text=restaurant/cafe/supermarket/bakery/atm/bank/hotel/park return
- * candidates. The same probe showed the venues DO exist under their local
- * names: text=apotheke -> 8 pharmacies <=2 km, text=krankenhaus -> a real
- * hospital 999 m away, text=klinik -> a clinic 1.2 km away. Every fallback
- * listed here was live-probed to be a valid HTTP 200 query (the German ones
- * resolve in Berlin; the Romance-language ones extend coverage to regions
- * where they are the local name). The chain tries the primary term FIRST so
- * anglophone/Indian regions ("Apollo Pharmacy", "City Hospital") resolve in
- * a single request exactly as before.
+ *   - natural-language venue-name aliases the user may say but venues are
+ *     rarely NAMED ("coffee" -> "cafe", "groceries" -> "supermarket",
+ *     "bus" -> "bus stop");
+ *   - live-verified local venue-name chains (2026-09-29, HeiGIT Pelias,
+ *     Berlin Mitte): Pelias text search matches venue NAMES, and generic
+ *     English category words are not venue names outside anglophone
+ *     regions. With the exact production params (layers=venue, 2 km
+ *     boundary circle): text=pharmacy -> 0 features, text=hospital -> 0
+ *     features, text=clinic -> 0 features, while text=restaurant/cafe/
+ *     supermarket/bakery/atm/bank/hotel/park return candidates. The venues
+ *     DO exist under their local names: text=apotheke -> 8 pharmacies
+ *     <=2 km, text=krankenhaus -> a real hospital 999 m away, text=klinik
+ *     -> a clinic 1.2 km away. Every local name listed here was live-probed
+ *     to be a valid HTTP 200 query.
+ *
+ * Canonical keys inherit their target's chain transitively (one level:
+ * "chemist" -> "pharmacy" -> apotheke/farmacia/...), so the whole table
+ * stays bounded. Keep it small: a miss here just means the verbatim query
+ * alone was searched — never a wrong answer.
  */
-const FALLBACK_TERMS = {
+const FALLBACK_TEXTS = {
   pharmacy: ["apotheke", "farmacia", "pharmacie", "apteka"],
   hospital: ["krankenhaus", "ospedale", "hôpital"],
   clinic: ["klinik"],
+  bookstore: ["bookshop", "buchhandlung", "librería", "librairie"],
+  chemist: ["pharmacy"],
+  drugstore: ["pharmacy"],
+  coffee: ["cafe"],
+  food: ["restaurant"],
+  grocery: ["supermarket"],
+  groceries: ["supermarket"],
+  restroom: ["toilet"],
+  toilets: ["toilet"],
+  bus: ["bus stop"],
+  train: ["train station"],
 };
+
+/**
+ * Generic English singular form (morphology, not vocabulary): "hospitals"
+ * -> "hospital", "groceries" -> "grocery", "buses" -> "bus", "cafes" ->
+ * "cafe". Used only to widen a zero-result primary search; the verbatim
+ * query is always tried first, so a wrong guess costs one request, never a
+ * wrong answer.
+ */
+function singularize(word) {
+  if (/(?<![^\s])\w{4,}ies$/i.test(word)) return word.slice(0, -3) + "y";
+  if (/(?:ses|xes|zes|ches|shes)$/i.test(word)) return word.slice(0, -2);
+  if (/\w{3,}s$/i.test(word) && !/ss$/i.test(word)) return word.slice(0, -1);
+  return word;
+}
+
+/**
+ * Build the ordered list of Pelias texts for one query:
+ *
+ *   1. the query VERBATIM (always first — this is the general free-text
+ *      search; nothing is rewritten)
+ *   2. its singular form (generic English pluralization, not a category:
+ *      "hospitals" -> "hospital")
+ *   3. the bounded FALLBACK_TEXTS chain for the head word, following one
+ *      canonical step transitively ("chemist" -> "pharmacy" -> local names)
+ *
+ * An empty query keeps the historical single broad venue search (text
+ * omitted once, no fallbacks). Object.hasOwn guards keep prototype
+ * properties ("constructor", "toString") out of every lookup.
+ */
+function buildSearchTexts(query) {
+  const wanted = String(query || "").trim().toLowerCase();
+
+  if (!wanted) return [null];
+
+  const texts = [wanted];
+  const push = (text) => {
+    if (text && !texts.includes(text)) texts.push(text);
+  };
+
+  const head = wanted.split(/\s+/)[0] || "";
+  const singular = singularize(head);
+  if (singular !== head) push(singular);
+
+  const chainKey = Object.hasOwn(FALLBACK_TEXTS, singular)
+    ? singular
+    : Object.hasOwn(FALLBACK_TEXTS, head)
+      ? head
+      : null;
+  /* chainKey is a single key (singular form preferred over the head), so
+   * this loop walks that key's whole chain. */
+  if (chainKey) {
+    for (const text of FALLBACK_TEXTS[chainKey]) {
+      push(text);
+      /* One transitive step: a canonical venue-name alias inherits the
+       * live-proven local-name chain of its target (chemist -> pharmacy
+       * -> apotheke/...). Object.hasOwn-guarded like every lookup. */
+      if (Object.hasOwn(FALLBACK_TEXTS, text)) {
+        for (const nested of FALLBACK_TEXTS[text]) push(nested);
+      }
+    }
+  }
+
+  return texts;
+}
 
 /**
  * Pelias can emit non-finite numbers in JSON (same as ORS directions bodies
@@ -193,25 +263,14 @@ export class PeliasPlacesProvider {
   async searchPlaces({ query, origin, limit }) {
     const wanted = String(query || "").trim().toLowerCase();
 
-    /* Whitespace-separated first word carries the destination sense;
-     * multi-word queries ("Pune station") are searched verbatim. Own-property
-     * lookups only: a verbatim query like "constructor" or "toString" must
-     * not resolve to an inherited Object.prototype member (which would send
-     * a text-less search). */
-    const head = wanted.split(/\s+/)[0] || "";
-    const stripped = head.replace(/s$/, "");
-    const term =
-      (stripped && Object.hasOwn(DESTINATION_TERMS, stripped)
-        ? DESTINATION_TERMS[stripped]
-        : null) ||
-      (head && Object.hasOwn(DESTINATION_TERMS, head)
-        ? DESTINATION_TERMS[head]
-        : null) ||
-      { text: wanted || null, layers: BROAD_TERM.layers };
+    /* VERBATIM-FIRST: the user's extracted destination words are the primary
+     * search text. Fallback texts (venue-name aliases + live-proven local
+     * names) are appended by buildSearchTexts and only ever reached when the
+     * primary answer contains zero usable records. */
+    const searchTexts = buildSearchTexts(wanted);
 
     const params = new URLSearchParams();
-    if (term.text) params.set("text", term.text);
-    params.set("layers", term.layers);
+    params.set("layers", "venue");
     params.set("size", String(Math.max(1, Math.min(limit || 5, MAX_PELIAS_RESULTS))));
     /* Pelias/HeiGIT convention: the key travels as the api_key query
      * parameter (verified live: without it the gateway answers 401
@@ -220,64 +279,82 @@ export class PeliasPlacesProvider {
     params.set("api_key", this.apiKey);
 
     /* The user's actual position focuses and bounds the search. Sent only
-     * when a valid fix exists — there is no default location. */
+     * when a valid fix exists — there is no default location. The boundary
+     * RADIUS is set per attempt (two-stage escalation below). */
     const lat = Number(origin?.lat);
     const lng = Number(origin?.lng);
-    if (Number.isFinite(lat) && Number.isFinite(lng)) {
+    const hasFocus = Number.isFinite(lat) && Number.isFinite(lng);
+    if (hasFocus) {
       params.set("focus.point.lat", String(lat));
       params.set("focus.point.lon", String(lng));
       params.set("boundary.circle.lat", String(lat));
       params.set("boundary.circle.lon", String(lng));
-      /* Pelias boundary.circle.radius is in KILOMETRES. */
-      params.set(
-        "boundary.circle.radius",
-        String(SEARCH_RADIUS_M / 1000),
-      );
     }
 
-    /* Primary query first (unchanged param shape), then — ONLY when the
-     * primary answer contains zero usable records — the verified local-name
-     * fallbacks for generic category words. A provider error (auth, 4xx/5xx,
-     * network, timeout) propagates immediately from _request() and is never
-     * retried or converted into an empty result. A fallback text is a real
-     * Pelias venue search, never a synthetic or interpolated point. A null
-     * text (broad search, no destination word) still runs ONCE, unchanged,
-     * and has no fallbacks (FALLBACK_TERMS lookup on null yields []). */
-    const searchTexts = [
-      term.text,
-      /* Own-property lookup only: a verbatim query like "constructor" must
-       * not resolve to an inherited Object.prototype member. */
-      ...(term.text && Object.hasOwn(FALLBACK_TERMS, term.text)
-        ? FALLBACK_TERMS[term.text]
-        : []),
-    ];
+    /* TWO-STAGE ESCALATION over the SAME extracted words (no new text
+     * vocabulary in the wide stage):
+     *
+     *   Stage A — production radius (SEARCH_RADIUS_M = 2 km): verbatim ->
+     *   singular -> bounded fallback chain, exactly as before. Anything
+     *   found here wins and the wide stage never runs.
+     *
+     *   Stage B — WIDE_RADIUS_KM (10 km), ONLY when stage A found zero
+     *   usable records: the same texts, capped to the verbatim query, its
+     *   singular form and the first two chain entries (a wide net is a last
+     *   resort, not a trawl). focus.point still biases ordering toward the
+     *   user and every candidate still faces REAL walking-route selection
+     *   in P5, so the wider circle can surface a farther-but-valid venue
+     *   without ever fabricating one or enabling a false "nearest" claim.
+     *
+     * Within a stage, each next text runs only while attempts stay empty. A
+     * provider error (auth, 4xx/5xx, network, timeout) propagates
+     * immediately from _request() in BOTH stages and is never retried or
+     * converted into an empty result. Every text is a real Pelias venue
+     * search; features without finite coordinates are dropped — a page of
+     * only unusable features is NOT a usable answer. A null text (broad
+     * search, empty query) and a search without a valid fix stay single-
+     * stage, unchanged. */
+    const stageRadii = hasFocus && wanted
+      ? [SEARCH_RADIUS_M / 1000, WIDE_RADIUS_KM]
+      : [SEARCH_RADIUS_M / 1000];
+    const WIDE_STAGE_TEXT_CAP = 4;
 
     let records = [];
-    for (const text of searchTexts) {
-      const attemptParams = new URLSearchParams(params);
-      if (text) attemptParams.set("text", text);
-      else attemptParams.delete("text");
+    for (let stage = 0; stage < stageRadii.length && records.length === 0; stage++) {
+      const radiusKm = stageRadii[stage];
+      const texts =
+        stage === 0 ? searchTexts : searchTexts.slice(0, WIDE_STAGE_TEXT_CAP);
 
-      const response = await this._request(
-        `${this.searchUrl}?${attemptParams.toString()}`,
-      );
+      for (const text of texts) {
+        const attemptParams = new URLSearchParams(params);
+        if (text) attemptParams.set("text", text);
+        else attemptParams.delete("text");
+        if (hasFocus) {
+          /* Pelias boundary.circle.radius is in KILOMETRES. */
+          attemptParams.set("boundary.circle.radius", String(radiusKm));
+        }
 
-      const features = Array.isArray(response?.features)
-        ? response.features
-        : [];
+        const response = await this._request(
+          `${this.searchUrl}?${attemptParams.toString()}`,
+        );
 
-      /* Pelias already returns distance (km) from focus.point when a focus
-       * was supplied; pass it through when present so callers get honest
-       * ordering hints without recomputing straight-line distance (P5
-       * forbids that). Features without finite coordinates are dropped —
-       * a page consisting only of unusable features is NOT a usable answer,
-       * so the chain continues to the next text. */
-      for (const feature of features) {
-        const record = this._toRecord(feature, wanted);
-        if (record) records.push(record);
+        const features = Array.isArray(response?.features)
+          ? response.features
+          : [];
+
+        /* Pelias already returns distance (km) from focus.point when a focus
+         * was supplied; pass it through when present so callers get honest
+         * ordering hints without recomputing straight-line distance (P5
+         * forbids that). Features without finite coordinates are dropped —
+         * a page consisting only of unusable features is NOT a usable
+         * answer, so the chain continues to the next text. */
+        for (const feature of features) {
+          const record = this._toRecord(feature, wanted);
+          if (record) records.push(record);
+        }
+
+        if (records.length > 0) break;
       }
-
-      if (records.length > 0) break;
     }
 
     return records;

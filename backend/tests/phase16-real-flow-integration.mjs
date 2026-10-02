@@ -235,6 +235,136 @@ let searchResult;
 }
 
 /* --------------------------------------------------------------------- */
+/* 2b. General free-text destinations flow through the SAME pipeline      */
+/* No category table anywhere: the extracted words ("flower shop", named  */
+/* places) are the Pelias primary text; multiple candidates survive into  */
+/* route-aware selection, which still picks by walking distance.          */
+/* --------------------------------------------------------------------- */
+
+{
+  /* Search one of the new general queries: the fixture records the exact
+   * text param so we can prove verbatim-first, then route BOTH candidates. */
+  let sentText = null;
+  requestCount.pois = 0;
+  const flowerBody = {
+    geocoding: { version: "0.2" },
+    type: "FeatureCollection",
+    features: [
+      {
+        type: "Feature",
+        geometry: { coordinates: [13.4102, 52.5185] },
+        properties: {
+          gid: "openstreetmap:venue:way/111",
+          layer: "venue",
+          name: "Blumen shop",
+          label: "Blumen shop, Berlin, Germany",
+          geocoding: { name: "Blumen shop", layer: "venue" },
+        },
+      },
+      {
+        type: "Feature",
+        geometry: { coordinates: [13.416, 52.5211] },
+        properties: {
+          gid: "openstreetmap:venue:node/222",
+          layer: "venue",
+          name: "Second flower stall",
+          label: "Second flower stall, Berlin, Germany",
+          geocoding: { name: "Second flower stall", layer: "venue" },
+        },
+      },
+    ],
+  };
+  const originalListener = server.listeners("request")[0];
+  server.removeAllListeners("request");
+  server.on("request", (req, res) => {
+    if (req.url?.includes("/search?")) {
+      sentText = new URL(req.url, "http://fixture").searchParams.get("text");
+      res.setHeader("Content-Type", "application/json");
+      res.writeHead(200);
+      res.end(JSON.stringify(flowerBody));
+      return;
+    }
+    originalListener(req, res);
+  });
+
+  const intent = parseDestinationIntent("where is the nearest flower shop");
+  const flowerSearch = await placeSearch.searchPlaces({
+    query: intent.query,
+    origin: USER,
+    limit: 5,
+  });
+
+  report("general free-text destination reaches Pelias VERBATIM (no rewrite)",
+    intent && intent.query === "flower shop" && sentText === "flower shop",
+    `intent=${intent && intent.query} sent=${sentText}`);
+  report("multiple candidates are preserved for route-aware selection",
+    flowerSearch.candidates.length === 2,
+    `${flowerSearch.candidates.length} candidates`);
+
+  /* Walking-route selection over the two flower candidates: the closer one
+   * (420 m) must win by route distance, not provider order alone. */
+  directionsQueue.push({ feature: makeRouteFeature([13.4058, 52.5188], [13.4102, 52.5185], 0) });
+  directionsQueue.push({ feature: makeRouteFeature([13.4058, 52.5188], [13.416, 52.5211], 300) });
+  const flowerPlanned = await routePlanning.selectDestinationByRoute({
+    origin: USER,
+    candidates: flowerSearch.candidates,
+  });
+  report("free-text selection still picks the lowest WALKING distance",
+    flowerPlanned.selectedPlace.name === "Blumen shop" &&
+    flowerPlanned.selectedRoute.distanceM === 420,
+    `${flowerPlanned.selectedPlace.name} @ ${flowerPlanned.selectedRoute.distanceM}m`);
+
+  /* Restore the original fixture handler for the remaining phases. */
+  server.removeAllListeners("request");
+  server.on("request", originalListener);
+}
+
+/* --------------------------------------------------------------------- */
+/* 2c. Invalid candidates are rejected; nothing is fabricated             */
+/* --------------------------------------------------------------------- */
+
+{
+  let providersCalled = 0;
+  const originalListener = server.listeners("request")[0];
+  server.removeAllListeners("request");
+  server.on("request", (req, res) => {
+    if (req.url?.includes("/search?")) {
+      providersCalled += 1;
+      res.setHeader("Content-Type", "application/json");
+      res.writeHead(200);
+      res.end(JSON.stringify({
+        geocoding: { version: "0.2" },
+        type: "FeatureCollection",
+        features: [
+          { geometry: null, properties: { name: "No Coords A" } },
+          { geometry: { coordinates: [13.4102, 52.5185] }, properties: { gid: "openstreetmap:venue:way/111", name: "Real Place" } },
+          { geometry: { coordinates: [] }, properties: { name: "No Coords B" } },
+        ],
+      }));
+      return;
+    }
+    originalListener(req, res);
+  });
+
+  const mixed = await placeSearch.searchPlaces({
+    query: "bakery",
+    origin: USER,
+    limit: 5,
+  });
+
+  report("unroutable/garbage candidates are dropped, usable ones kept",
+    mixed.candidates.length === 1 &&
+    mixed.candidates[0].name === "Real Place",
+    JSON.stringify(mixed.candidates.map((c) => c.name)));
+  report("no coordinates were fabricated for the rejected features",
+    mixed.candidates.every((c) => Number.isFinite(c.lat) && Number.isFinite(c.lng) && c.lat !== 0 && c.lng !== 0),
+    JSON.stringify(mixed.candidates.map((c) => [c.lat, c.lng])));
+
+  server.removeAllListeners("request");
+  server.on("request", originalListener);
+}
+
+/* --------------------------------------------------------------------- */
 /* 3. ORS walking route for each candidate + real selection               */
 /* --------------------------------------------------------------------- */
 

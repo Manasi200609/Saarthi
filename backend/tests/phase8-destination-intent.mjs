@@ -178,6 +178,199 @@ function assertNull(result, detail = "") {
 }
 
 // ---------------------------------------------------------------------------
+// 2c. General natural-language destination requests (no category table)
+// ---------------------------------------------------------------------------
+// The parser must extract the user's OWN words as the query for any
+// reasonable real-world destination, without a hard-coded category list.
+// Wrapper-language recognition is generic; the query is verbatim.
+{
+  assertDestination(
+    parseDestinationIntent("which is the nearest pharmacy to me"),
+    "pharmacy",
+    "general: which is the nearest pharmacy to me",
+  );
+  assertDestination(
+    parseDestinationIntent("where is the nearest flower shop"),
+    "flower shop",
+    "general: where is the nearest flower shop",
+  );
+  assertDestination(
+    parseDestinationIntent("find the nearest bookstore"),
+    "bookstore",
+    "general: find the nearest bookstore",
+  );
+  assertDestination(
+    parseDestinationIntent("can you find a hospital"),
+    "hospital",
+    "general: can you find a hospital",
+  );
+  assertDestination(
+    parseDestinationIntent("take me to Starbucks"),
+    "Starbucks",
+    "general: take me to Starbucks (named place)",
+  );
+  assertDestination(
+    parseDestinationIntent("I need a petrol pump"),
+    "petrol pump",
+    "general: I need a petrol pump",
+  );
+  assertDestination(
+    parseDestinationIntent("find a grocery store"),
+    "grocery store",
+    "general: find a grocery store",
+  );
+  assertDestination(
+    parseDestinationIntent("take me to Pune railway station"),
+    "Pune railway station",
+    "general: take me to Pune railway station (named place)",
+  );
+  assertDestination(
+    parseDestinationIntent("find a temple"),
+    "temple",
+    "general: find a temple",
+  );
+  assertDestination(
+    parseDestinationIntent("find McDonald's"),
+    "McDonald's",
+    "general: find McDonald's (named place)",
+  );
+  assertDestination(
+    parseDestinationIntent("find a place to eat"),
+    "place to eat",
+    "general: find a place to eat",
+  );
+  assertDestination(
+    parseDestinationIntent("I need to go to the railway station"),
+    "railway station",
+    "general: I need to go to the railway station",
+  );
+  assertDestination(
+    parseDestinationIntent("I want to go to a specific named place"),
+    "specific named place",
+    "general: I want to go to a specific named place",
+  );
+
+  // Purchase/need questions WITHOUT "nearest" (previously fell through).
+  assertDestination(
+    parseDestinationIntent("where can I buy flowers"),
+    "flowers",
+    "general: where can I buy flowers",
+  );
+  assertDestination(
+    parseDestinationIntent("where can I get coffee"),
+    "coffee",
+    "general: where can I get coffee",
+  );
+  assertDestination(
+    parseDestinationIntent("where could I buy medicine"),
+    "medicine",
+    "general: where could I buy medicine",
+  );
+  assertDestination(
+    parseDestinationIntent("can I get coffee"),
+    "coffee",
+    "general: can I get coffee",
+  );
+  assertDestination(
+    parseDestinationIntent("can I buy some groceries"),
+    "groceries",
+    "general: can I buy some groceries",
+  );
+  assertDestination(
+    parseDestinationIntent("need a hospital"),
+    "hospital",
+    "general: need a hospital (bare need fragment)",
+  );
+
+  // Existence questions qualify ONLY with a proximity qualifier...
+  assertDestination(
+    parseDestinationIntent("is there a pharmacy near me?"),
+    "pharmacy",
+    "general: is there a pharmacy near me",
+  );
+  assertDestination(
+    parseDestinationIntent("is there a hospital nearby"),
+    "hospital",
+    "general: is there a hospital nearby",
+  );
+  assertDestination(
+    parseDestinationIntent("are there any cafes nearby?"),
+    "cafes",
+    "general: are there any cafes nearby",
+  );
+  // ...including vehicle destination compounds that contain guard words.
+  assertDestination(
+    parseDestinationIntent("is there a bus stop near me"),
+    "bus stop",
+    "general: is there a bus stop near me (vehicle compound)",
+  );
+  assertDestination(
+    parseDestinationIntent("is there a petrol pump nearby"),
+    "petrol pump",
+    "general: is there a petrol pump nearby (vehicle compound)",
+  );
+
+  // STT contraction noise must not break question recognition.
+  assertDestination(
+    parseDestinationIntent("where's the nearest pharmacy"),
+    "pharmacy",
+    "general: where's contraction",
+  );
+  assertDestination(
+    parseDestinationIntent("wheres the nearest pharmacy"),
+    "pharmacy",
+    "general: wheres (apostrophe dropped by STT)",
+  );
+  assertDestination(
+    parseDestinationIntent("whats the nearest cafe"),
+    "cafe",
+    "general: whats (apostrophe dropped by STT)",
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 2d. Guards still hold for the new general question forms
+// ---------------------------------------------------------------------------
+// Perception questions — with or without proximity qualifiers — must never
+// become destination searches, and maneuver requests must never either.
+{
+  assertNull(parseDestinationIntent("what is ahead?"), "guard: what is ahead");
+  assertNull(parseDestinationIntent("are there stairs?"), "guard: are there stairs");
+  assertNull(parseDestinationIntent("what do you see?"), "guard: what do you see");
+  assertNull(
+    parseDestinationIntent("are there any stairs near me?"),
+    "guard: stairs near me is perception, not a place",
+  );
+  assertNull(
+    parseDestinationIntent("is there a car coming near me"),
+    "guard: car near me is a hazard report, not a destination",
+  );
+  assertNull(
+    parseDestinationIntent("is there a crossing nearby"),
+    "guard: crossing nearby is perception, not a venue",
+  );
+  assertNull(
+    parseDestinationIntent("is there a door near me"),
+    "guard: door near me is perception, not a venue",
+  );
+  assertNull(parseDestinationIntent("where am I?"), "guard: where am I");
+  assertNull(parseDestinationIntent("take the next left"), "guard: maneuver next left");
+  assertNull(parseDestinationIntent("go straight"), "guard: maneuver go straight");
+  assertNull(parseDestinationIntent("turn right"), "guard: maneuver turn right");
+  assertNull(
+    parseDestinationIntent("navigate to the next left"),
+    "guard: navigate to the next left is a maneuver",
+  );
+  assertNull(parseDestinationIntent("stop navigation"), "guard: stop navigation");
+  assertNull(parseDestinationIntent("what's the time"), "guard: what's the time");
+  assertNull(parseDestinationIntent("can you help me"), "guard: can you help me");
+  assertNull(
+    parseDestinationIntent("i want to go there"),
+    "guard: vague there",
+  );
+}
+
+// ---------------------------------------------------------------------------
 // 3. Named places
 // ---------------------------------------------------------------------------
 {

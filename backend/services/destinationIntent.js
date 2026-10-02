@@ -13,6 +13,19 @@
  *   "find me a hospital"               -> { type, query: "hospital" }
  *   "which is the nearest pharmacy to me" -> { type, query: "pharmacy" }
  *   "can you find me a hotel"          -> { type, query: "hotel" }
+ *   "where can I buy flowers"          -> { type, query: "flowers" }
+ *   "where can I get coffee"           -> { type, query: "coffee" }
+ *   "I need a petrol pump"             -> { type, query: "petrol pump" }
+ *   "is there a pharmacy near me?"     -> { type, query: "pharmacy" }
+ *   "find a place to eat"              -> { type, query: "place to eat" }
+ *
+ * The destination query is the user's own words. There is deliberately NO
+ * category table here: any reasonable real-world destination ("flower shop",
+ * "bookstore", "Starbucks", "Pune railway station", ...) is extracted the
+ * same way, and the place-search provider receives the extracted text
+ * verbatim. Wrapper-language recognition is generic; only the GUARDS below
+ * are word-based, and they exist to keep perception and maneuver questions
+ * out of navigation, never to decide what counts as a destination.
  *
  * Non-destination examples:
  *   "where am I?"                      -> null
@@ -112,6 +125,10 @@ const SUBJECT_DESTINATION = [
 /**
  * Signals that strongly indicate this is NOT a destination request.
  */
+/** Vehicles/people are usually obstacles being reported, not destinations. */
+const VEHICLE_SIGNAL =
+  /\b(?:anyone|anybody|people|person|vehicle|car|bus|truck|motorcycle|bicycle)\b/i;
+
 const NON_DESTINATION_SIGNALS = [
   /\b(?:where|what|who|why|when|how)\b/i,
 
@@ -121,7 +138,7 @@ const NON_DESTINATION_SIGNALS = [
 
   /\b(?:camera|see|look|read|sign|text|photo|picture)\b/i,
 
-  /\b(?:anyone|anybody|people|person|vehicle|car|bus|truck|motorcycle|bicycle)\b/i,
+  VEHICLE_SIGNAL,
 
   /\b(?:what'?s|what\s+is|around\s+here|near\s+me)\b/i,
 
@@ -194,22 +211,100 @@ const POLITE_PREFIX =
  * "what is around here?", "what's ahead?") keep their existing
  * non-destination classification; these forms are checked BEFORE the
  * non-destination signal scan (which would otherwise discard "where ...").
+ *
+ * Contraction-tolerant: real speech recognition emits both "where's" and
+ * "wheres", "whats" and "what's".
  */
 const QUESTION_DESTINATION_PATTERNS = [
-  /^(?:which|what)(?:'s|\s+is|\s+are|\s+was)\s+the\s+nearest\s+(.+)$/i,
-  /^where\s+(?:is|are)\s+the\s+nearest\s+(.+)$/i,
+  /^(?:which|what)(?:'?s|\s+is|\s+are|\s+was)\s+the\s+nearest\s+(.+)$/i,
+  /^where\s*(?:'?s|is|are|was)\s+the\s+nearest\s+(.+)$/i,
   /^nearest\s+(.+)$/i,
 ];
 
-/** Trailing locator phrases that carry WHERE, not WHAT. */
-const TRAILING_LOCATOR =
-  /\s+(?:to\s+me|from\s+here|from\s+my\s+(?:current\s+)?location)\s*$/i;
+/**
+ * Purchase/need question forms WITHOUT "nearest" ("where can I buy
+ * flowers", "where can I get coffee", "can I find a doctor", "need a
+ * hospital"). The wrapper is generic English, not a destination list: the
+ * captured remainder IS the query, whatever real-world thing the user
+ * named. Strictly guarded (see extractDestinationCandidate).
+ */
+const PURCHASE_QUESTION_PATTERNS = [
+  /^where\s+(?:can|could|do|would)\s+i\s+(?:buy|get|find|grab|purchase|pick\s+up)\s+(?:some\s+|a\s+|an\s+|the\s+)?(.+)$/i,
+  /^(?:can|could)\s+i\s+(?:buy|get|find|grab)\s+(?:some\s+|a\s+|an\s+|the\s+)?(.+)$/i,
+];
+
+/** Bare need fragments typical of speech ("need a hospital"). */
+const NEED_PATTERNS = [
+  /^need\s+(?:a|an|the)\s+(.+)$/i,
+];
 
 /**
- * Extract a destination from a question-form request, or null.
+ * Existence questions ("is there a pharmacy near me?", "are there any
+ * cafes nearby?"). Applied ONLY when the utterance carried a proximity
+ * qualifier: the qualifier is what makes "is there an X" a place request
+ * rather than a perception question ("are there stairs?" stays exactly
+ * what it is today).
  */
-function extractQuestionDestination(text) {
-  for (const pattern of QUESTION_DESTINATION_PATTERNS) {
+const EXISTENCE_QUESTION_PATTERNS = [
+  /^is\s+there\s+(?:a|an|any)\s+(.+)$/i,
+  /^are\s+there\s+any\s+(.+)$/i,
+];
+
+/** The proximity qualifiers stripped from searchScope, kept as a test. */
+const PROXIMITY_QUALIFIER =
+  /\b(?:near\s+me|nearby|near\s+here|close\s+to\s+me|around\s+here)\b/i;
+
+/**
+ * Vehicles are usually obstacles being REPORTED, not destinations — but
+ * "bus stop", "petrol pump", "taxi stand" etc. are legitimate places.
+ * This whitelist lets the strict question-form guard tell them apart. It
+ * is a GUARD, not a search taxonomy: it only decides which candidates may
+ * pass, never what is searched for.
+ */
+const VEHICLE_DESTINATION_COMPOUNDS =
+  /\b(?:bus|train|tram|metro|rail)\s+(?:stop|station|stand|terminus|depot)|\b(?:petrol|gas|fuel|charging)\s+(?:pump|station|point)|\b(?:car|taxi)\s+(?:park(?:ing)?|stand|rental)|\b(?:airport|taxi\s+stand)\b/i;
+
+/**
+ * Obstacle/fixture words that only ever make sense as perception objects,
+ * never as venue searches. Strict question forms ("is there a ... near
+ * me") must not turn these into destination queries.
+ */
+const STRICT_OBSTACLE_GUARD =
+  /\b(?:stair|staircase|stairwell|stairs|step|curb|kerb|crossing|crosswalk|elevator|escalator|ramp|door|sign|pothole)\b/i;
+
+/** Trailing locator phrases that carry WHERE, not WHAT. */
+const TRAILING_LOCATOR =
+  /\s+(?:to\s+me|from\s+here|from\s+my\s+(?:current\s+)?location)\s*$/i;/**
+ * Plural variants of a candidate, for guard purposes only ("cars" must be
+ * caught by the vehicle signal exactly like "car"). Never used to rewrite
+ * the query itself.
+ */
+function guardVariants(text) {
+  const singular = String(text)
+    .split(/\s+/)
+    .map((word) => (/\w{3,}s$/i.test(word) ? word.slice(0, -1) : word))
+    .join(" ");
+
+  return singular === text ? [text] : [text, singular];
+}
+
+/**
+ * Extract a destination candidate from wrapper-question patterns, or null.
+ *
+ * strict=false ("nearest"-anchored forms): the existing guards only —
+ * the candidate is checked for maneuver/strong-non-destination language,
+ * and the caller validates it. Behavior identical to the original
+ * extractQuestionDestination.
+ *
+ * strict=true (general wrapper questions): the CANDIDATE itself must pass
+ * every non-destination signal (the full-utterance scan is skipped only
+ * because the wrapper legitimately contains "where"/"is there"), plus the
+ * obstacle guard, in both singular and plural form. This is what keeps
+ * "is there a car coming near me?" and "are there any stairs near me?"
+ * out of navigation while "is there a bus stop near me?" passes.
+ */
+function extractDestinationCandidate(patterns, text, strict) {
+  for (const pattern of patterns) {
     const match = text.match(pattern);
 
     if (!match) continue;
@@ -232,6 +327,17 @@ function extractQuestionDestination(text) {
       hasManeuverSignal(candidate)
     ) {
       return null;
+    }
+
+    if (strict) {
+      for (const variant of guardVariants(candidate)) {
+        if (
+          hasStrictNonDestinationSignal(variant) ||
+          STRICT_OBSTACLE_GUARD.test(variant)
+        ) {
+          return null;
+        }
+      }
     }
 
     return normalizeQuery(candidate);
@@ -364,6 +470,18 @@ function hasManeuverSignal(text) {
   );
 }
 
+/**
+ * Strict-mode candidate signal check. Known vehicle-destination compounds
+ * ("bus stop", "petrol pump", "taxi stand") are masked before the scan so
+ * their legitimate "bus"/"stop" words don't read as obstacle or stop
+ * language; everything else in the candidate is tested in full.
+ */
+function hasStrictNonDestinationSignal(text) {
+  const masked = String(text).replace(VEHICLE_DESTINATION_COMPOUNDS, " ");
+
+  return NON_DESTINATION_SIGNALS.some((pattern) => pattern.test(masked));
+}
+
 function hasStrongNonDestinationSignal(text) {
   return STRONG_NON_DESTINATION_WORDS.some((pattern) =>
     pattern.test(text),
@@ -425,7 +543,11 @@ export function parseDestinationIntent(text) {
    * branch must precede the signal scan, whose generic "where/what" rule
    * would otherwise discard genuine destination questions.
    */
-  const questionQuery = extractQuestionDestination(request);
+  const questionQuery = extractDestinationCandidate(
+    QUESTION_DESTINATION_PATTERNS,
+    request,
+    false,
+  );
 
   if (
     questionQuery &&
@@ -436,6 +558,37 @@ export function parseDestinationIntent(text) {
     return {
       type: DESTINATION_INTENT_TYPE,
       query: questionQuery,
+    };
+  }
+
+  /*
+   * General natural-language destination questions WITHOUT "nearest"
+   * ("where can I buy flowers", "can I get coffee", "need a hospital",
+   * "is there a pharmacy near me?"). NO category table decides these: the
+   * wrapper is stripped and whatever real-world thing the user named IS
+   * the query. The strict candidate guard keeps perception questions
+   * ("are there stairs?", "is there a car coming near me?") out — the
+   * existence forms additionally require the utterance to have carried a
+   * proximity qualifier, so "are there stairs?" can never become a search.
+   */
+  const strictPatterns = [
+    ...PURCHASE_QUESTION_PATTERNS,
+    ...NEED_PATTERNS,
+    ...(PROXIMITY_QUALIFIER.test(normalizedText)
+      ? EXISTENCE_QUESTION_PATTERNS
+      : []),
+  ];
+
+  const strictQuery = extractDestinationCandidate(
+    strictPatterns,
+    request,
+    true,
+  );
+
+  if (strictQuery && isValidDestinationQuery(strictQuery)) {
+    return {
+      type: DESTINATION_INTENT_TYPE,
+      query: strictQuery,
     };
   }
 
