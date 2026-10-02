@@ -430,9 +430,9 @@ export function App() {
        * non-perception error leaves the existing retryUntil alone. The
        * frame loop keeps ticking either way (finally -> scheduleTick). */
       const isPerceptionOutage =
-        /\{\\?"error|perception provider failed|rate limited|timed out|timed out after|network error/i.test(
+        /\{\\?"error|perception provider failed|rate limited|timed out/i.test(
           message,
-        );
+        ) || /timed out after|network error/i.test(message);
 
       if (isPerceptionOutage) {
         perceptionRetryUntilRef.current =

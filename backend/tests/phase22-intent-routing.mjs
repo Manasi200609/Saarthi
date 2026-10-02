@@ -317,6 +317,112 @@ for (const [utterance, expectedTarget] of [
   );
 }
 
+/* --------------------------------------------------------------------- */
+/* 6. Mock-places honesty ("Synthetic medical" device regression lock):   */
+/*    the spoken destination is ALWAYS the selected provider's own name   */
+/*    — verbatim, no category rewrite — and a deployment that silently    */
+/*    falls back to mock places while configuring a real stack elsewhere  */
+/*    must announce it (boot notice + /api/health.notices[]).             */
+/* --------------------------------------------------------------------- */
+
+{
+  const { sessionId } = await newSession();
+  const r = await postIntent(
+    sessionId,
+    "take me to the nearest medical store",
+    ORIGIN,
+  );
+
+  const spoken = String(r.response || "");
+  const dest = r.navigation?.destination || {};
+
+  report(
+    '"medical store" speaks the SELECTED PROVIDER name verbatim (mock: "Synthetic medical #1")',
+    r.navigationResult?.ok === true && spoken.includes("Synthetic medical #1"),
+    `response=${JSON.stringify(spoken)}`,
+  );
+
+  report(
+    "selected destination keeps the user's query verbatim (no category rewrite)",
+    dest.query === "medical store",
+    `query=${JSON.stringify(dest.query)}`,
+  );
+}
+
+{
+  /* Config-level regression lock, hermetic via the same spawnSync probe
+   * pattern phase6 uses (dotenv never overwrites pre-set vars). */
+  const { spawnSync } = await import("node:child_process");
+  const configUrl = new URL("../config.js", import.meta.url).href;
+  const probe = `
+    import { loadConfig } from ${JSON.stringify(configUrl)};
+    const c = loadConfig();
+    console.log(JSON.stringify({
+      places: c.navPlacesProvider,
+      notices: c.notices.length,
+      synthetic: c.notices.some((n) => n.includes("Synthetic")),
+    }));
+  `;
+
+  /* (a) Deployed-device shape: real vision + real reasoner configured,
+   * NAV_PLACES_PROVIDER unset, no ORS key -> mock places must be LOUD. */
+  const out = spawnSync(
+    process.execPath,
+    ["--input-type=module", "-e", probe],
+    {
+      encoding: "utf8",
+      env: {
+        PATH: process.env.PATH,
+        MEDIA_PROVIDER: "groq-vision",
+        REASONER_PROVIDER: "groq",
+        GROQ_API_KEY: "test-key",
+        NAV_PLACES_PROVIDER: "",
+        NAV_ROUTES_PROVIDER: "",
+        ORS_API_KEY: "",
+      },
+      cwd: process.cwd(),
+    },
+  );
+  const parsed = JSON.parse(
+    out.stdout.trim().split("\n").pop() || "{}",
+  );
+  report(
+    "config: real stack configured + NAV_PLACES_PROVIDER unset -> loud synthetic-places notice",
+    parsed.places === "mock" &&
+      parsed.notices > 0 &&
+      parsed.synthetic === true,
+    JSON.stringify(parsed),
+  );
+
+  /* (b) Bare demo boot (nothing configured anywhere) keeps the quiet
+   * mock default — tests and demos stay hermetic and unnoisy. */
+  const out2 = spawnSync(
+    process.execPath,
+    ["--input-type=module", "-e", probe],
+    {
+      encoding: "utf8",
+      env: {
+        PATH: process.env.PATH,
+        MEDIA_PROVIDER: "",
+        REASONER_PROVIDER: "",
+        GROQ_API_KEY: "",
+        NAV_PLACES_PROVIDER: "",
+        NAV_ROUTES_PROVIDER: "",
+        ORS_API_KEY: "",
+      },
+      cwd: process.cwd(),
+    },
+  );
+  const parsed2 = JSON.parse(
+    out2.stdout.trim().split("\n").pop() || "{}",
+  );
+  report(
+    "config: bare demo boot (nothing configured) stays a quiet mock default",
+    parsed2.places === "mock" && parsed2.notices === 0,
+    JSON.stringify(parsed2),
+  );
+}
+
 console.log(
   `\nphase22-intent-routing: ${pass} passed, ${fail} failed  (hermetic, real HTTP server in mock mode)`,
 );

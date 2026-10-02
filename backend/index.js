@@ -925,6 +925,12 @@ app.post(
 
           speak: shouldAnnounce,
 
+          /* Echo the announcement decision explicitly: the client's speech
+           * guard keys on this field (a degraded frame speaks ONLY when the
+           * backend says announce — once per cooldown, plus the one-time
+           * sustained-outage escalation). */
+          shouldAnnounce,
+
           perceptionUnavailable: true,
 
           retryAfterMs,
@@ -2770,9 +2776,23 @@ function toObservation(
   const detectionUnavailable =
     analysis.detectionUnavailable === true;
 
+  /* Degradation hysteresis WITH an exit: a previously degraded world may
+   * stay degraded only while THIS analysis still carries no usable
+   * evidence (empty or weak detections). A frame with confident detections
+   * clears it — without this exit, a single transient outage would keep
+   * the world degraded forever (confidence pinned at 0.4), making real
+   * recovery impossible. detectionUnavailable still dominates. */
+  const usableEvidence =
+    Array.isArray(analysis.detections) &&
+    analysis.detections.some(
+      (d) =>
+        typeof d.confidence === "number" &&
+        d.confidence >= 0.5,
+    );
+
   const degraded =
-    stateDegraded ||
     detectionUnavailable ||
+    (stateDegraded && !usableEvidence) ||
     (
       typeof analysis.sceneConfidence ===
         "number" &&

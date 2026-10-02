@@ -153,14 +153,10 @@ export function loadConfig() {
   const orsApiKey = env("ORS_API_KEY");
 
   const navPlacesProvider =
-    requestedNavPlaces === "ors" && orsApiKey
-      ? "ors"
-      : "mock";
+    requestedNavPlaces === "ors" && orsApiKey ? "ors" : "mock";
 
   const navRoutesProvider =
-    requestedNavRoutes === "ors" && orsApiKey
-      ? "ors"
-      : "mock";
+    requestedNavRoutes === "ors" && orsApiKey ? "ors" : "mock";
 
   if (requestedNavPlaces === "ors" && !orsApiKey) {
     notices.push(
@@ -171,6 +167,41 @@ export function loadConfig() {
   if (requestedNavRoutes === "ors" && !orsApiKey) {
     notices.push(
       "NAV_ROUTES_PROVIDER=ors requested but ORS_API_KEY is missing — routes degraded to MOCK mode. Set ORS_API_KEY to enable real walking routes.",
+    );
+  }
+
+  /*
+   * Real-device regression lock (Synthetic-medical bug): an UNSET
+   * NAV_PLACES_PROVIDER silently degraded place search to the mock
+   * provider, whose clearly-labelled synthetic candidates
+   * ("Synthetic medical #1") were then SELECTED as the user's real
+   * destination by the deterministic planner and SPOKEN verbatim because
+   * it is the honest, correct provider name for the route it plannably
+   * built. Honesty failed at CONFIG level, not at the speech layer.
+   *
+   * A bare default boot (a campus demo, a smoke test) with no real stack
+   * configured anywhere stays QUIET — that is the working test default.
+   * But if the deployment clearly intends real providers anywhere else
+   * (real vision, real reasoner, or explicitly requested ors places/routes)
+   * while place search would still be mock SILENTLY, that is a
+   * misconfiguration on a safety-critical device and is announced loudly
+   * here (boot log + /api/health.notices[]).
+   */
+  const someRealNavigationStackIsConfigured =
+    resolvedMedia === "cloudinary" ||
+    resolvedMedia === "groq-vision" ||
+    resolvedReasoner === "gemini" ||
+    resolvedReasoner === "groq" ||
+    ((requestedNavPlaces === "ors" || requestedNavRoutes === "ors") &&
+      Boolean(orsApiKey));
+
+  if (
+    navPlacesProvider === "mock" &&
+    requestedNavPlaces !== "mock" &&
+    someRealNavigationStackIsConfigured
+  ) {
+    notices.push(
+      'NAV_PLACES_PROVIDER unset — place search degraded to MOCK mode: spoken destinations will be synthetic ("Synthetic …"), not real venues. Set NAV_PLACES_PROVIDER=ors + ORS_API_KEY for real place search.',
     );
   }
 

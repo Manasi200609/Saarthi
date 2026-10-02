@@ -37,3 +37,17 @@ services:
       # Optional overrides (uncomment in the dashboard if needed):
       # GROQ_TEXT_MODEL, GROQ_VISION_MODEL,
       # CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET
+      #
+      # Real place search + walking routes. WITHOUT these the places
+      # provider runs in MOCK mode and every spoken destination is a
+      # synthetic name (e.g. "Synthetic medical #1") instead of the real
+      # venue — set NAV_PLACES_PROVIDER=ors, NAV_ROUTES_PROVIDER=ors and
+      # ORS_API_KEY in the Render dashboard to speak real place names.
+      # (A boot with real providers configured but places left on mock now
+      # prints a loud notice at boot and in /api/health.notices[].)
+      # - key: NAV_PLACES_PROVIDER
+      #   value: ors
+      # - key: NAV_ROUTES_PROVIDER
+      #   value: ors
+      # - key: ORS_API_KEY
+      #   sync: false
