@@ -61,6 +61,43 @@ export const HAZARD_CHECK_MIN_INTERVAL_MS = 30000;
 /** Event-driven cadence: a fresh check when navigation attention fires. */
 export const HAZARD_ATTENTION_CHECK_MIN_INTERVAL_MS = 10000;
 
+/** Cadence for proactively reviewing the CURRENT frame for a Cloudinary
+ * hazard check. A review is due only when navigation is active, a
+ * route-relevant hazard is plausibly in the current view, and the review
+ * interval has elapsed — so a hazard visible across consecutive frames is
+ * still reviewed WITHOUT one Cloudinary call per frame. */
+export const PROLIFIC_REVIEW_MS = 5000;
+
+/**
+ * Decide whether the CURRENT frame should be proactively reviewed for a
+ * Cloudinary hazard check. Pure; the caller (frame loop in index.js)
+ * executes the review. Returns { due, reason }:
+ *   due === true  -> the current frame is due for a Cloudinary check
+ *   reason        -> the human-readable reason it is not due
+ *
+ * A review fires on the same bounded cadence every time it is due, so the
+ * anti-per-frame rule is preserved while a currently visible hazard is
+ * never left un-interrogated while navigation is active.
+ */
+export function shouldProactivelyReviewCurrentFrame(atts = {}) {
+  const nowMs =
+    Number.isFinite(atts.nowMs) && atts.nowMs > 0 ? atts.nowMs : Date.now();
+  const lastReviewAt =
+    Number.isFinite(atts.lastReviewAt) ? atts.lastReviewAt : 0;
+  const enabled = atts.enabled === true;
+  const navigating = atts.navigating === true;
+  const attentionActive = atts.attentionActive === true;
+
+  if (!enabled) return { due: false, reason: "disabled" };
+  if (!navigating || !attentionActive) return { due: false, reason: "no_attention" };
+
+  if (nowMs - lastReviewAt < PROLIFIC_REVIEW_MS) {
+    return { due: false, reason: "interval_pending" };
+  }
+
+  return { due: true, reason: "review_due" };
+}
+
 /**
  * Decide whether THIS frame should trigger a Cloudinary hazard check.
  * Pure; the caller executes the check. Triggers map to the product's

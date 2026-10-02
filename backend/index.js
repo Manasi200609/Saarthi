@@ -244,7 +244,7 @@ const hazardVisionState = new Map(); // sessionId -> { last, lastCheck, frameNo 
 function hazardVisionStateFor(sessionId) {
   let state = hazardVisionState.get(sessionId);
   if (!state) {
-    state = { last: null, lastCheck: { at: 0 }, frameNo: 0 };
+    state = { last: null, lastCheck: { at: 0 }, frameNo: 0, lastReviewAt: 0 };
     hazardVisionState.set(sessionId, state);
   }
   return state;
@@ -1176,11 +1176,18 @@ app.post(
       }
 
       /*
-       * Cloudinary hazard check trigger — event-driven only: fires on an
-       * attention checkpoint (navigation attention just fired) or on the
-       * slow scheduled checkpoint while navigating. NEVER on every frame.
-       * Fire-and-forget: results land in hazardState.last for subsequent
-       * frames; the frame response is never delayed by Cloudinary.
+       *       /* Cloudinary hazard check trigger (event-driven + proactive). Event-driven
+       * cadence (attention checkpoint / scheduled checkpoint) still applies, and
+       * is never on every frame. Separately, when a route-relevant hazard is
+       * plainly visible in the CURRENT frame AND navigation is active, a
+       * targeted Cloudinary interrogation of THIS frame is requested on a
+       * bounded review cadence (PROLIFIC_REVIEW_MS). This ensures a hazard that
+       * sits in consecutive frames still gets a Cloudinary check even when no
+       * attention event or scheduled checkpoint fires. Cloudinary is always
+       * called with the current frame's full secureUrl (never a public ID), is
+       * never called on every frame, and duplicate-call protection still
+       * applies via the existing cooldown/freshness rules through
+       * hazardState.lastCheck and hazardState.lastReviewAt.
        */
       if (hazardState) {
         const intent = hazardCheckPolicy({
@@ -1192,6 +1199,21 @@ app.post(
 
         if (intent.check) {
           hazardCheckTrigger();
+        } else if (
+          hazardVisionProvider &&
+          navigationSnapshot?.status === "NAVIGATING"
+        ) {
+          const review = shouldProactivelyReviewCurrentFrame({
+            enabled: true,
+            navigating: true,
+            attentionActive: attentionActive === true,
+            lastReviewAt: hazardState.lastReviewAt,
+            nowMs: Date.now(),
+          });
+          if (review.due) {
+            hazardCheckTrigger();
+            hazardState.lastReviewAt = Date.now();
+          }
         }
       }
 
