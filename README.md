@@ -1,87 +1,110 @@
-# Sarthi — Real-time, Multilingual AI Mobility Companion
+# 🧭 Sarthi — Real-time, Multilingual AI Mobility Companion
 
-> **Assistive, not authoritative.** Sarthi is a research prototype for the HackIndia ×
-> Cloudinary "Pixels to Products" AI Hackathon 2026. It is **not** a replacement for a
-> white cane, a guide dog, or trained orientation & mobility instruction.
+> **You choose the destination. Sarthi figures out the way.**
 
-**PERCEIVE → UNDERSTAND → REASON → PRIORITIZE → GUIDE → RECHECK**
+Sarthi is an AI-powered mobility companion designed for **blind and visually impaired users**.
 
-The camera observes the surroundings. Cloudinary stores and analyses every frame (object
-detection + AI captioning add-ons). A deterministic safety rule engine reacts instantly
-to hazards; Gemini reasons about scene semantics and the user's intent in their own
-language (English / Hindi / Marathi). Only priority-filtered guidance is spoken aloud.
+It combines **voice interaction, GPS, walking routes, computer vision, and AI reasoning** to understand both the user's journey and the environment around them — then provides relevant guidance through voice.
 
-## Project structure
+> **Assistive, not authoritative.** Sarthi is a research prototype and is not a replacement for a white cane, guide dog, or trained orientation & mobility instruction.
 
-```
-frontend/            React 19 + JSX + Vite PWA (mobile-first)
-  public/            manifest.webmanifest, sw.js, icons/
-  src/
-    components/      Landing.jsx, Live.jsx (views)
-    services/        camera.js, speech.js, api.js
-    hooks/           useSpeech.js
-    App.jsx main.jsx styles.css
-backend/             Node.js + Express API
-  providers/         cloudinaryMedia, geminiReasoner, mockMedia, mockReasoner, prompts
-  services/          worldState.js, guidance.js (deterministic safety engine)
-  tests/             smoke, phase3–6, perception-set, live-dryrun, make-icons
-  config.js index.js domain.js types.js
-shared/              languages.js — single source of truth for the language
-                     contract, imported by BOTH frontend and backend (kept at the
-                     root deliberately to avoid duplicating domain definitions)
-```
+---
 
-## Providers (pluggable)
+## ☁️ Cloudinary Integration
 
-| Capability | Real | Mock |
-|---|---|---|
-| Media pipeline | Cloudinary (signed upload, `detection:coco_v2`, `captioning:cloudinary_ai`, `ocr:adv_ocr`) | `MEDIA_PROVIDER=mock` |
-| Reasoner | Gemini (`@google/genai`) | `REASONER_PROVIDER=mock` |
-| Speech | Web Speech API (browser; hi-IN / mr-IN) | — |
+We wanted to use **Cloudinary in a different way** — not just for storing or transforming images, but as part of an AI pipeline that turns visual media into actionable navigation intelligence.
 
-Missing or invalid credentials degrade to mock mode **loudly**: the reason is printed
-at boot and returned in `/api/health.notices`, and the UI badges mock perception as
-"MOCK PERCEPTION". Real mode is requested explicitly via the `MEDIA_PROVIDER` /
-`REASONER_PROVIDER` env vars. Mock providers never run unless selected or degraded.
+```text
+Camera Frame
+     ↓
+Cloudinary AI Vision
+     ↓
+Visual Understanding
+     ↓
+Route & Safety Context
+     ↓
+Priority Filtering
+     ↓
+Voice Guidance
 
-## Setup & run
+Sarthi uses Cloudinary AI Vision for targeted analysis of mobility-related visual information such as:
 
-```bash
-npm install                  # installs frontend/ + backend/ via npm workspaces
-npm run dev                  # backend http://localhost:8787 · frontend http://localhost:5173
-```
+🪜 Stairs and steps
+⚠️ Obstacles in the walking path
+🕳️ Potholes and holes
+↘️ Curbs and step-downs
+🚪 Entrances and doorways
 
-Individually:
+Cloudinary's visual output is combined with GPS, route context, and deterministic safety logic so Sarthi can prioritize what matters to the user.
 
-```bash
-npm run dev:backend          # or: cd backend && npm run dev
-npm run dev:frontend         # or: cd frontend && npm run dev
-```
+✨ Key Features
+🎙️ Voice-first interaction
+📍 GPS & location awareness
+🗺️ Walking route planning
+👁️ Real-time computer vision
+⚠️ Proactive hazard detection
+🧠 Route-aware AI reasoning
+🔄 Continuous navigation & adaptive guidance
+🔊 Real-time voice guidance
+🌐 English, Hindi & Marathi foundations
+📱 Mobile-first PWA
+🛠️ Tech Stack
 
-Production:
+Frontend: React 19, Vite, JavaScript, Leaflet
+Backend: Node.js, Express
+AI: Groq Vision + LLM reasoning
+Cloudinary: AI Vision + media pipeline
+Navigation: HeiGIT/OpenRouteService + Pelias
+Voice: Web Speech API
+Platform: PWA
 
-```bash
-npm run build                # frontend production build → frontend/dist
-npm start                    # backend on :8787
-```
+🚀 How It Works
+Voice Intent
+     ↓
+Destination Search
+     ↓
+Walking Route
+     ↓
+GPS + Camera
+     ↓
+Visual Perception
+     ↓
+Route-Aware Safety
+     ↓
+Voice Guidance
+     ↓
+Recheck & Adapt
 
-Configuration: copy `.env.example` → `.env` (repo root) or `backend/.env`, then fill in
-`CLOUDINARY_*` and/or `GEMINI_API_KEY`. Both locations are read; `backend/.env` wins.
+For example, instead of simply saying:
 
-## Tests
+"There are stairs ahead."
 
-With the backend running (`npm run dev:backend`):
+Sarthi considers the route and context to provide relevant guidance:
 
-```bash
-npm run test:smoke           # end-to-end mock-mode API loop
-npm run test:phase3          # frame validation + mock/real metadata
-npm run test:phase4          # PWA manifest/SW/icons (pass the preview URL for served checks)
-npm run test:phase5          # reasoning-engine safety gates (mock-only)
-npm run test:phase6          # provider integration boundaries (unit + mock-only)
-npm run test:perception      # synthetic perception scenarios (mock-only)
-npm run test:live            # REAL-provider dry-run — BLOCKED without credentials
-```
+"Stop. Stairs ahead."
 
-Voice: say **"Start assistance"** or tap Start. Then: *"What's ahead?", "Find the
-entrance", "Read this sign", "Is the path clear?", "Guide me"*. Say **"Stop
-assistance"** to end the session.
+⚙️ Setup
+npm install
+npm run dev
+
+Frontend: http://localhost:5173
+Backend: http://localhost:8787
+
+Copy .env.example to .env and configure the required API keys.
+
+Never commit API keys or other secrets.
+
+🎤 Try Sarthi
+
+Start with:
+
+"Start assistance"
+
+Then try:
+
+"What's ahead?"
+"Find the nearest pharmacy."
+"Find the entrance."
+"Guide me."
+
+Say "Stop assistance" to end the session.
